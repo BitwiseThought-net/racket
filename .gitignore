@@ -1,0 +1,11 @@
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
+Packaged/
+.vs/
+.idea/
+*.sln
+*.vcxproj*
+*.xcworkspace
