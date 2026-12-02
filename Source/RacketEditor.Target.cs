@@ -1,13 +1,13 @@
 using UnrealBuildTool;
 using System.Collections.Generic;
 
-public class DiaphragmPachinkoEditorTarget : TargetRules
+public class RacketEditorTarget : TargetRules
 {
-	public DiaphragmPachinkoEditorTarget(TargetInfo Target) : base(Target)
+	public RacketEditorTarget(TargetInfo Target) : base(Target)
 	{
 		Type = TargetType.Editor;
 		DefaultBuildSettings = BuildSettingsVersion.Latest;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
-		ExtraModuleNames.Add("DiaphragmPachinko");
+		ExtraModuleNames.Add("Racket");
 	}
 }

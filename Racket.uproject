@@ -5,7 +5,7 @@
 	"Description": "2D pachinko-style physics sandbox driven by microphone audio.",
 	"Modules": [
 		{
-			"Name": "DiaphragmPachinko",
+			"Name": "Racket",
 			"Type": "Runtime",
 			"LoadingPhase": "Default",
 			"AdditionalDependencies": [ "Engine" ]

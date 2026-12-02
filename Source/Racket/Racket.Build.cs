@@ -1,8 +1,8 @@
 using UnrealBuildTool;
 
-public class DiaphragmPachinko : ModuleRules
+public class Racket : ModuleRules
 {
-	public DiaphragmPachinko(ReadOnlyTargetRules Target) : base(Target)
+	public Racket(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 

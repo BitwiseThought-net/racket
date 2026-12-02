@@ -1,4 +1,4 @@
-# Diaphragm Pachinko
+# Racket
 
 A 2D physics sandbox built in Unreal Engine (C++). A ball drops through randomised pachinko pins toward a
 **diaphragm at the bottom of the field that flexes with your microphone audio**. Make noise and the diaphragm
@@ -43,13 +43,13 @@ see Epic's documentation).
 ## 2. Setup
 
 ### 2.1 Get the project
-Unzip `DiaphragmPachinko.zip`. You should have a folder containing `DiaphragmPachinko.uproject`.
+Unzip `Racket.zip`. You should have a folder containing `Racket.uproject`.
 
 ### 2.2 Match the engine version
 The `.uproject` is set to engine `5.5`. If you have a different 5.x version (5.4 or newer):
 
-* **Windows:** right-click `DiaphragmPachinko.uproject` > *Switch Unreal Engine version…* and pick yours.
-* **Ubuntu / any:** open `DiaphragmPachinko.uproject` in a text editor and change `"EngineAssociation": "5.5"`
+* **Windows:** right-click `Racket.uproject` > *Switch Unreal Engine version…* and pick yours.
+* **Ubuntu / any:** open `Racket.uproject` in a text editor and change `"EngineAssociation": "5.5"`
   to your version (for a source-built engine, use the empty string `""` or the engine's GUID).
 
 ### 2.3 Windows only: install Visual Studio
@@ -72,22 +72,22 @@ Add it to `~/.bashrc` to keep it between sessions.
 ## 3. Building
 
 ### Option A: Open in the editor (easiest)
-1. Double-click `DiaphragmPachinko.uproject` (Windows) or run:
+1. Double-click `Racket.uproject` (Windows) or run:
    ```bash
-   "$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" "$PWD/DiaphragmPachinko.uproject"
+   "$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" "$PWD/Racket.uproject"
    ```
-2. When asked *"Missing DiaphragmPachinko modules. Would you like to rebuild them now?"* choose **Yes**.
+2. When asked *"Missing Racket modules. Would you like to rebuild them now?"* choose **Yes**.
    The first compile takes a few minutes.
 
 ### Option B: Build from the command line
 **Windows** (Developer PowerShell or cmd; adjust the engine path):
 ```bat
 set UE_ROOT=C:\Program Files\Epic Games\UE_5.5
-"%UE_ROOT%\Engine\Build\BatchFiles\Build.bat" DiaphragmPachinkoEditor Win64 Development -Project="%CD%\DiaphragmPachinko.uproject"
+"%UE_ROOT%\Engine\Build\BatchFiles\Build.bat" RacketEditor Win64 Development -Project="%CD%\Racket.uproject"
 ```
 **Ubuntu:**
 ```bash
-"$UE_ROOT/Engine/Build/BatchFiles/Linux/Build.sh" DiaphragmPachinkoEditor Linux Development -Project="$PWD/DiaphragmPachinko.uproject"
+"$UE_ROOT/Engine/Build/BatchFiles/Linux/Build.sh" RacketEditor Linux Development -Project="$PWD/Racket.uproject"
 ```
 
 ### Option C: IDE project files (for development)
@@ -95,15 +95,15 @@ set UE_ROOT=C:\Program Files\Epic Games\UE_5.5
   configuration to **Development Editor** / **Win64**, and build.
 * **Ubuntu:**
   ```bash
-  "$UE_ROOT/Engine/Build/BatchFiles/Linux/GenerateProjectFiles.sh" -project="$PWD/DiaphragmPachinko.uproject" -game
+  "$UE_ROOT/Engine/Build/BatchFiles/Linux/GenerateProjectFiles.sh" -project="$PWD/Racket.uproject" -game
   ```
   This produces files for VS Code / CLion / QtCreator.
 
 ### Packaging a standalone game (no editor needed to run)
 Set `UE_ROOT`, then run the script for your OS from the project folder:
 
-* **Windows:** `Scripts\build_package_windows.bat`  →  `Packaged\Windows\DiaphragmPachinko.exe`
-* **Ubuntu:** `./Scripts/build_package_linux.sh`  →  `Packaged/Linux/DiaphragmPachinko.sh`
+* **Windows:** `Scripts\build_package_windows.bat`  →  `Packaged\Windows\Racket.exe`
+* **Ubuntu:** `./Scripts/build_package_linux.sh`  →  `Packaged/Linux/Racket.sh`
 
 Packaging requires the engine's **Linux** (or **Windows**) target platform support and its cook content to be
 installed. In the Epic Games Launcher, enable them under *Engine Options > Target Platforms*.
@@ -113,10 +113,10 @@ installed. In the Epic Games Launcher, enable them under *Engine Options > Targe
 * **In the editor:** after the build, press **Play** with *Selected Viewport* (the dropdown beside Play). The
   game takes over the viewport. Press **Esc** to stop.
 * **Standalone:** launch the packaged executable. Windowed/fullscreen follows the usual Unreal switches, e.g.
-  `DiaphragmPachinko.exe -windowed -ResX=1280 -ResY=1000`, or press **Alt+Enter** to toggle fullscreen.
+  `Racket.exe -windowed -ResX=1280 -ResY=1000`, or press **Alt+Enter** to toggle fullscreen.
 * **Quick standalone test without packaging:**
   ```bash
-  "$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" "$PWD/DiaphragmPachinko.uproject" -game -windowed -ResX=1000 -ResY=1000
+  "$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" "$PWD/Racket.uproject" -game -windowed -ResX=1000 -ResY=1000
   ```
   (use `UnrealEditor.exe` on Windows).
 
@@ -145,12 +145,12 @@ or resting in a cup) is popped loose after about 2.5 seconds.
   sound settings *before* launching the game.
 * If the diaphragm barely moves, press **Up** to raise sensitivity; if it is always maxed out, press **Down**.
   Watch the level meter: normal speaking should reach roughly half the bar.
-* Default sensitivity and noise gate are in `Source/DiaphragmPachinko/DPGameMode.h` (`Sensitivity = 12.f`) and
-  `DPGameMode.cpp` (`NoiseGate = 0.004`). Raise the gate if room noise moves the diaphragm when you are silent.
+* Default sensitivity and noise gate are in `Source/Racket/RacketGameMode.h` (`Sensitivity = 12.f`) and
+  `RacketGameMode.cpp` (`NoiseGate = 0.004`). Raise the gate if room noise moves the diaphragm when you are silent.
 
 ### 6.2 Physics and feel
 All physics constants are in the `PachinkoConfig` namespace at the top of
-`Source/DiaphragmPachinko/PachinkoSim.h`. Edit and rebuild:
+`Source/Racket/PachinkoSim.h`. Edit and rebuild:
 
 | Constant | Effect |
 |---|---|
@@ -173,14 +173,14 @@ In `FPachinkoSim::Generate` (`PachinkoSim.cpp`):
 
 ### 6.4 Engine/project settings
 Project settings live in `Config/*.ini`. The defaults make the game start on the engine's built-in empty map with
-`ADPGameMode` as the game mode (`DefaultEngine.ini`). Nothing needs changing for normal use.
+`ARacketGameMode` as the game mode (`DefaultEngine.ini`). Nothing needs changing for normal use.
 
 ## 7. How it works
 
 * **Audio.** `MicInput` captures the default device through Unreal's `AudioCaptureCore` (RtAudio backend on both
   Windows and Linux). On the audio thread it reduces the stream to 480 "drive samples" per second, one per
   physics step: the signed mean (low-frequency waveform) and the RMS (loudness) of each window.
-* **Drive mapping.** `DPGameMode::NextDrive` combines them as
+* **Drive mapping.** `RacketGameMode::NextDrive` combines them as
   `tanh(sensitivity * (0.7·waveform + 0.9·loudness))` after the noise gate. The loudness term makes the
   diaphragm bulge upward with any sound; the waveform term adds visible vibration.
 * **Diaphragm.** 65 spring-damper nodes chase the drive, with a delay that grows from the centre outwards so ripples
@@ -189,22 +189,22 @@ Project settings live in `Config/*.ini`. The defaults make the game start on the
 * **Physics.** A small custom 2D solver runs at a fixed 480 steps per second (pins, cup walls, field walls,
   ball-ball collisions, diaphragm). It has no dependency on Unreal's physics engine, so behaviour is identical
   on Windows and Linux.
-* **Rendering.** `ADPHUD` draws everything each frame with canvas lines, polygons, tiles and text.
+* **Rendering.** `ARacketHUD` draws everything each frame with canvas lines, polygons, tiles and text.
 
 ## 8. Project layout
 
 ```
-DiaphragmPachinko.uproject
+Racket.uproject
 Config/                      Engine/game/input settings
 Scripts/                     Packaging scripts (Windows .bat, Ubuntu .sh)
 Source/
-  DiaphragmPachinko.Target.cs, DiaphragmPachinkoEditor.Target.cs
-  DiaphragmPachinko/
-    DiaphragmPachinko.Build.cs   Module dependencies
+  Racket.Target.cs, RacketEditor.Target.cs
+  Racket/
+    Racket.Build.cs   Module dependencies
     PachinkoSim.*                Engine-independent 2D physics, layout and scoring
     MicInput.*                   Microphone capture
-    DPGameMode.*                 Fixed-step loop, input, audio-to-drive mapping
-    DPHUD.*                      All rendering
+    RacketGameMode.*                 Fixed-step loop, input, audio-to-drive mapping
+    RacketHUD.*                      All rendering
 ```
 
 ## 9. Troubleshooting
@@ -213,7 +213,7 @@ Source/
 |---|---|
 | Compile errors in `MicInput.cpp` | The microphone API changed between engine versions. This file targets the UE 5.3+ `AudioCaptureCore` API (`OpenAudioCaptureStream`, `const void*` callback, `PCMAudioEncoding`). Adjust that one file to your engine's `AudioCaptureCore.h`, or use 5.4/5.5 |
 | Side panel says **Mic: unavailable** | Check the OS microphone permission (Windows) or default input device (Ubuntu), close apps that hold the mic exclusively, and confirm the **AudioCapture** plugin is enabled (Edit > Plugins). Meanwhile hold **Space** to play |
-| Diaphragm moves with no sound | Raise the noise gate in `DPGameMode.cpp`, or lower sensitivity with **Down** |
+| Diaphragm moves with no sound | Raise the noise gate in `RacketGameMode.cpp`, or lower sensitivity with **Down** |
 | Diaphragm barely reacts | Raise sensitivity with **Up**; check the OS input volume and that the right device is the default |
 | Ball always hits the ceiling | Lower `MembraneMaxSpeed` in `PachinkoSim.h` |
 | Ball rarely leaves the bottom | Raise `MembraneMaxSpeed` or `MembraneMaxDisp`, or lower `Gravity` |

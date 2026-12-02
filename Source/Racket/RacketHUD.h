@@ -2,11 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
-#include "DPHUD.generated.h"
+#include "RacketHUD.generated.h"
 
 /** Draws the entire sandbox with canvas primitives (lines, polygons, tiles, text). No assets. */
 UCLASS()
-class DIAPHRAGMPACHINKO_API ADPHUD : public AHUD
+class RACKET_API ARacketHUD : public AHUD
 {
 	GENERATED_BODY()
 
