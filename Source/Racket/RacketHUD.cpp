@@ -1,5 +1,5 @@
-#include "DPHUD.h"
-#include "DPGameMode.h"
+#include "RacketHUD.h"
+#include "RacketGameMode.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -8,24 +8,24 @@
 
 using namespace PachinkoConfig;
 
-void ADPHUD::FillRect(const FVector2D& Pos, const FVector2D& Size, const FLinearColor& Color)
+void ARacketHUD::FillRect(const FVector2D& Pos, const FVector2D& Size, const FLinearColor& Color)
 {
 	FCanvasTileItem Tile(Pos, GWhiteTexture, Size, Color);
 	Tile.BlendMode = SE_BLEND_Translucent;
 	Canvas->DrawItem(Tile);
 }
 
-void ADPHUD::Label(const FString& Text, float X, float Y, const FLinearColor& Color, float Scale)
+void ARacketHUD::Label(const FString& Text, float X, float Y, const FLinearColor& Color, float Scale)
 {
 	Canvas->SetLinearDrawColor(Color);
 	Canvas->DrawText(GEngine->GetMediumFont(), Text, X, Y, Scale, Scale);
 }
 
-void ADPHUD::DrawHUD()
+void ARacketHUD::DrawHUD()
 {
 	Super::DrawHUD();
 
-	ADPGameMode* GM = GetWorld() ? GetWorld()->GetAuthGameMode<ADPGameMode>() : nullptr;
+	ARacketGameMode* GM = GetWorld() ? GetWorld()->GetAuthGameMode<ARacketGameMode>() : nullptr;
 	if (!GM || !Canvas)
 	{
 		return;
@@ -117,7 +117,7 @@ void ADPHUD::DrawHUD()
 	const float X = 24.f;
 	float Y = 24.f;
 	const float Line = 24.f * TextScale;
-	Label(TEXT("DIAPHRAGM PACHINKO"), X, Y, FLinearColor(0.7f, 0.85f, 1.f, 1.f), TextScale * 1.2f); Y += Line * 1.8f;
+	Label(TEXT("RACKET"), X, Y, FLinearColor(0.7f, 0.85f, 1.f, 1.f), TextScale * 1.2f); Y += Line * 1.8f;
 	Label(FString::Printf(TEXT("SCORE  %d"), Sim.Score), X, Y, FLinearColor(1.f, 0.9f, 0.4f, 1.f), TextScale * 1.5f); Y += Line * 2.2f;
 
 	if (GM->IsMicRunning())

@@ -1,5 +1,5 @@
-#include "DPGameMode.h"
-#include "DPHUD.h"
+#include "RacketGameMode.h"
+#include "RacketHUD.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 #include "Engine/World.h"
@@ -11,15 +11,15 @@ namespace
 	constexpr double NoiseGate = 0.004; // RMS below this is treated as silence
 }
 
-ADPGameMode::ADPGameMode()
+ARacketGameMode::ARacketGameMode()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = true;
-	HUDClass = ADPHUD::StaticClass();
+	HUDClass = ARacketHUD::StaticClass();
 	DefaultPawnClass = nullptr; // no 3D pawn: the whole game is drawn by the HUD
 }
 
-void ADPGameMode::BeginPlay()
+void ARacketGameMode::BeginPlay()
 {
 	Super::BeginPlay();
 
@@ -29,12 +29,12 @@ void ADPGameMode::BeginPlay()
 	if (Mic.Start(Status))
 	{
 		MicStatus = Status;
-		UE_LOG(LogTemp, Log, TEXT("DiaphragmPachinko: microphone started (%s)"), *Status);
+		UE_LOG(LogTemp, Log, TEXT("Racket: microphone started (%s)"), *Status);
 	}
 	else
 	{
 		MicStatus = Status;
-		UE_LOG(LogTemp, Warning, TEXT("DiaphragmPachinko: microphone unavailable: %s. Hold SPACE to simulate sound."), *Status);
+		UE_LOG(LogTemp, Warning, TEXT("Racket: microphone unavailable: %s. Hold SPACE to simulate sound."), *Status);
 	}
 
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
@@ -43,13 +43,13 @@ void ADPGameMode::BeginPlay()
 	}
 }
 
-void ADPGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+void ARacketGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	Mic.Stop();
 	Super::EndPlay(EndPlayReason);
 }
 
-void ADPGameMode::Tick(float DeltaSeconds)
+void ARacketGameMode::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
@@ -71,7 +71,7 @@ void ADPGameMode::Tick(float DeltaSeconds)
 	MeterLevel = FMath::Max(Peak, MeterLevel - DeltaSeconds * 1.5f);
 }
 
-void ADPGameMode::HandleInput(float DeltaSeconds)
+void ARacketGameMode::HandleInput(float DeltaSeconds)
 {
 	APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
 	if (!PC)
@@ -122,7 +122,7 @@ void ADPGameMode::HandleInput(float DeltaSeconds)
 // Turns the latest microphone sample (and/or the SPACE simulator) into a drive value in [-1, 1].
 //   Rms term  -> membrane bulges UP with loudness (this is what launches the ball)
 //   Avg term  -> membrane follows the actual low-frequency waveform (visible vibration)
-double ADPGameMode::NextDrive(double Dt)
+double ARacketGameMode::NextDrive(double Dt)
 {
 	double Drive = 0.0;
 

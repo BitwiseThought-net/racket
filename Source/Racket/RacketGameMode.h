@@ -4,19 +4,19 @@
 #include "GameFramework/GameModeBase.h"
 #include "PachinkoSim.h"
 #include "MicInput.h"
-#include "DPGameMode.generated.h"
+#include "RacketGameMode.generated.h"
 
 /**
  * Owns the simulation and the microphone. Runs the fixed-step physics loop, turns audio
- * into the diaphragm drive signal, and handles keyboard/mouse input. ADPHUD draws it.
+ * into the diaphragm drive signal, and handles keyboard/mouse input. ARacketHUD draws it.
  */
 UCLASS()
-class DIAPHRAGMPACHINKO_API ADPGameMode : public AGameModeBase
+class RACKET_API ARacketGameMode : public AGameModeBase
 {
 	GENERATED_BODY()
 
 public:
-	ADPGameMode();
+	ARacketGameMode();
 
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
