@@ -1,4 +1,5 @@
 #include "PachinkoSim.h"
+#include <cmath>
 
 using namespace PachinkoConfig;
 
@@ -169,20 +170,29 @@ void FPachinkoSim::SpawnBallAtTop()
 
 void FPachinkoSim::SpawnBall(const FVector2D& Pos, const FVector2D& Vel)
 {
+	// Reject garbage rather than letting NaN/Inf into the simulation.
+	if (!std::isfinite(Pos.X) || !std::isfinite(Pos.Y))
+	{
+		return;
+	}
+	const FVector2D SafeVel(
+		std::isfinite(Vel.X) ? FMath::Clamp(Vel.X, -MaxBallSpeed, MaxBallSpeed) : 0.0,
+		std::isfinite(Vel.Y) ? FMath::Clamp(Vel.Y, -MaxBallSpeed, MaxBallSpeed) : 0.0);
+
 	if (Balls.Num() >= MaxBalls)
 	{
 		Balls.RemoveAt(0);
 	}
 	FPachinkoBall B;
 	B.Pos = FVector2D(FMath::Clamp(Pos.X, BallRadius, FieldW - BallRadius), FMath::Max(Pos.Y, BallRadius));
-	B.Vel = Vel;
+	B.Vel = SafeVel;
 	Balls.Add(B);
 }
 
 void FPachinkoSim::Step(double Dt, double Drive)
 {
 	Time += Dt;
-	StepMembrane(Dt, Drive);
+	StepMembrane(Dt, std::isfinite(Drive) ? Drive : 0.0);
 	for (FPachinkoBall& B : Balls)
 	{
 		StepBall(B, Dt);
@@ -227,6 +237,14 @@ void FPachinkoSim::StepMembrane(double Dt, double Drive)
 
 void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 {
+	// Safety net: a non-finite state would later be cast to an array index (undefined behaviour).
+	// Inputs are sanitised, so this should be unreachable; if it ever isn't, put the ball back at the top.
+	if (!std::isfinite(B.Pos.X) || !std::isfinite(B.Pos.Y) || !std::isfinite(B.Vel.X) || !std::isfinite(B.Vel.Y))
+	{
+		B.Pos = FVector2D(FieldW * 0.5, 26.0);
+		B.Vel = FVector2D::ZeroVector;
+		B.StillTime = 0.0;
+	}
 	B.bOnMembrane = false;
 
 	B.Vel.Y += Gravity * Dt;

@@ -27,12 +27,14 @@ namespace RacketAudio
 	 */
 	inline double MapDrive(const FDriveSample& S, double Sensitivity, double Gate = NoiseGate)
 	{
-		if (S.Rms <= Gate)
+		// `!(x > y)` rather than `x <= y` so a NaN sample counts as silence instead of slipping through.
+		if (!(S.Rms > Gate) || !std::isfinite(Sensitivity))
 		{
 			return 0.0;
 		}
 		const double Loud = S.Rms - Gate;
-		return std::tanh(Sensitivity * (0.7 * S.Avg + 0.9 * Loud));
+		const double Drive = std::tanh(Sensitivity * (0.7 * S.Avg + 0.9 * Loud));
+		return std::isfinite(Drive) ? Drive : 0.0;
 	}
 
 	/** Fake "sound" used while SPACE is held: a pulsing thump, always >= -0.3. */
@@ -55,6 +57,11 @@ public:
 		if (SampleRate <= 0)
 		{
 			return false;
+		}
+		// Audio drivers occasionally hand back NaN/Inf on errors; never let that into the sums.
+		if (!std::isfinite(Mono))
+		{
+			Mono = 0.0;
 		}
 		const double WindowSize = static_cast<double>(SampleRate) / RacketAudio::DriveRate;
 

@@ -72,11 +72,25 @@ run_unit_tests() {
 
 install_ue_from_archive() {
   local archive="$1" dest="${UE_INSTALL_DIR:-$HOME/UnrealEngine}" tmp runuat root
+
+  # Never delete anything: refuse unless the destination is absent or an empty folder. (An earlier
+  # version ran `rm -rf "$dest"`, which could wipe an existing install or a mis-set UE_INSTALL_DIR.)
+  case "$dest" in
+    ""|"/"|"$HOME"|"$HOME/") die "Refusing to install Unreal Engine into '$dest'. Set UE_INSTALL_DIR to a dedicated folder." ;;
+  esac
+  if [ -e "$dest" ] && { [ ! -d "$dest" ] || [ -n "$(ls -A "$dest" 2>/dev/null)" ]; }; then
+    if is_ue_root "$dest"; then
+      die "An Unreal Engine install already exists at $dest. Use it: export UE_ROOT=\"$dest\" (or remove it first to reinstall)."
+    fi
+    die "$dest already exists and is not empty. Move it away, or set UE_INSTALL_DIR to another folder."
+  fi
+
   [ -f "$archive" ] || die "Engine archive not found: $archive"
   log "Unpacking Unreal Engine into $dest (this takes a while)"
   tmp="$(mktemp -d "$HOME/.ue-extract.XXXXXX")"
+  # Extract with the tools' default path-traversal protections (they drop leading '/' and refuse '..').
   case "$archive" in
-    *.zip)         unzip -q "$archive" -d "$tmp" ;;
+    *.zip)          unzip -q "$archive" -d "$tmp" ;;
     *.tar.gz|*.tgz) tar -xzf "$archive" -C "$tmp" ;;
     *) rm -rf "$tmp"; die "Unsupported archive type (expected .zip, .tar.gz or .tgz): $archive" ;;
   esac
@@ -86,7 +100,8 @@ install_ue_from_archive() {
     die "That archive does not look like an Unreal Engine install (no Engine/Build/BatchFiles/RunUAT.sh)."
   fi
   root="${runuat%/Engine/Build/BatchFiles/RunUAT.sh}"
-  rm -rf "$dest"
+  [ ! -d "$dest" ] || rmdir "$dest"   # only ever removes an EMPTY folder
+  mkdir -p "$(dirname "$dest")"
   mv "$root" "$dest"
   rm -rf "$tmp"
   find "$dest/Engine" -name '*.sh' -exec chmod +x {} + 2>/dev/null || true

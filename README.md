@@ -43,6 +43,7 @@ download it), so install it once, as described in [Setup](#2-setup).
 9. [How it works](#9-how-it-works)
 10. [Project layout](#10-project-layout)
 11. [Troubleshooting](#11-troubleshooting)
+12. [Security and privacy](#12-security-and-privacy)
 
 ---
 
@@ -52,7 +53,7 @@ download it), so install it once, as described in [Setup](#2-setup).
 |---|---|---|
 | OS | Windows 10 / 11, 64-bit | Ubuntu 22.04 or 24.04, x86_64 |
 | Unreal Engine | **5.3 or newer** (5.5 is preset in `Racket.uproject`) | same |
-| Compiler / tools | Visual Studio 2022 Build Tools (C++), CMake, Git: **installed by `build.bat`** | build-essential, CMake, Ninja, Git, ALSA/Pulse headers, X11/GL libraries: **installed by `build.sh`** |
+| Compiler / tools | Visual Studio 2022 Build Tools (C++ toolchain, Windows SDK and **.NET Framework 4.8 SDK**), CMake, Git: **installed by `build.bat`**, which also adds any missing component to an existing Visual Studio | build-essential, CMake, Ninja, Git, ALSA/Pulse headers, X11/GL libraries: **installed by `build.sh`** |
 | Microphone | Optional (hold **Space** to simulate sound) | Optional, via ALSA / PulseAudio / PipeWire |
 | Disk | ~5 GB for build output, plus the engine | same |
 
@@ -276,6 +277,7 @@ Tests/                               unit tests (CMake, no engine) + shim/ for U
 scripts/                             coverage + badge generators (and their tests), shared script helpers
 badges/                              generated status badges (committed by CI)
 .github/workflows/ci.yml             CI
+.github/dependabot.yml               keeps the Actions versions current
 ```
 
 ## 11. Troubleshooting
@@ -292,6 +294,7 @@ badges/                              generated status badges (committed by CI)
 | Ball always hits the ceiling | Lower `MembraneMaxSpeed` in `PachinkoSim.h` |
 | Ball rarely leaves the bottom | Raise `MembraneMaxSpeed` or `MembraneMaxDisp`, or lower `Gravity` |
 | Windows: "running scripts is disabled" | Use `build.bat` / `run.bat` (they bypass the policy for that run), or `powershell -ExecutionPolicy Bypass -File .\build.ps1` |
+| Windows: `Could not find NetFxSDK install dir` / `RulesError` from UnrealBuildTool | The **.NET Framework 4.8 SDK** is missing from Visual Studio. `build.bat` installs it automatically (accept the Windows UAC prompt; it can take several minutes). Just re-run `build.bat` |
 | Windows: Visual Studio install fails or is skipped | Re-run `build.bat` from an elevated prompt, or install "Desktop development with C++" yourself and use `-SkipPrereqs` |
 | Ubuntu: `apt-get` cannot find packages | Run `sudo apt-get update` and check your network and enabled repositories (`universe`) |
 | Ubuntu: no sound input | Check `pactl info` / Settings > Sound for the default source, then restart the game |
@@ -303,3 +306,41 @@ coverage and badge scripts, the CI shell steps and the Linux build/run scripts w
 (the latter against a stand-in for the engine). The Unreal-specific code, the Windows PowerShell scripts and the
 GitHub workflow itself have not been run on real Unreal Engine / Windows / GitHub; expect to fix small things on
 the first real build.
+
+## 12. Security and privacy
+
+**Microphone.** The game listens to your default input device for as long as it is running (the side panel shows
+**Mic: ON**). Audio is reduced in memory to a loudness/waveform value 480 times a second and then discarded. The
+game contains **no networking code and never writes audio, or anything else, to disk**; the source has no socket,
+HTTP, or file-writing calls. Close the game (or revoke the OS microphone permission) to stop listening.
+
+**Hardening in the code.** Non-finite (NaN/Inf) audio samples are treated as silence, ball spawns with non-finite
+or out-of-range values are rejected or clamped, and a ball whose state ever becomes non-finite is reset. The audio
+queue is bounded. `MicInput.cpp` refuses to compile on Unreal versions before 5.3, whose capture callback has
+different semantics that would cause an out-of-bounds read. Regression tests for these live in `Tests/`
+(`Security_*`). The physics and audio core also passes its full test suite under AddressSanitizer and
+UndefinedBehaviorSanitizer:
+```bash
+g++ -std=c++17 -O1 -g -fsanitize=address,undefined -ITests/shim -ISource/Racket \
+    Tests/main.cpp Tests/test_sim.cpp Tests/test_audio.cpp Source/Racket/PachinkoSim.cpp -o /tmp/racket_asan && /tmp/racket_asan
+```
+
+**Build scripts.**
+* `build.sh` runs `apt-get` with `sudo` for a fixed list of packages; `build.ps1` installs a fixed list through
+  `winget`. Neither downloads or runs anything else from the internet. Read them before running if you prefer.
+* `--ue-archive` only ever creates a new folder (default `~/UnrealEngine`; override with `UE_INSTALL_DIR`). It
+  refuses to touch an existing non-empty folder, `/`, or your home directory. Only unpack engine archives you
+  downloaded yourself from Epic.
+* `build.bat` / `run.bat` start PowerShell with `-ExecutionPolicy Bypass` **for that one run only**; it does not
+  change your machine's policy. Prefer `powershell -File build.ps1` if your organisation restricts this.
+* A `Development` build (the default) keeps the Unreal console and command-line `-ExecCmds`. For anything you hand
+  to other people, build with `./build.sh --config Shipping` (or `build.bat -Config Shipping`). Note that
+  `./run.sh --smoke` relies on `-ExecCmds` and so only works with Development builds.
+
+**CI.** Workflows get a read-only token by default; only the badge job can write, and only on pushes to the
+default branch. Checkout credentials are not persisted in jobs that do not push. **Never enable the optional
+self-hosted `unreal-package` job on a public repository without understanding the risk**: it is blocked for pull
+requests on purpose, because a fork's PR could otherwise run its own code on your machine. `.github/dependabot.yml`
+keeps the pinned action versions current; for stricter supply-chain safety, pin each `uses:` to a full commit SHA.
+
+**Reporting.** If you find a vulnerability, please report it privately to the maintainer rather than in a public issue.

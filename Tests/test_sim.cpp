@@ -530,3 +530,58 @@ TEST(Soak_RandomLayoutsStayFiniteAndInBounds)
 		CHECK(S.Score >= 0);
 	}
 }
+
+// ---------------------------------------------------------------- hostile / malformed input
+
+TEST(Security_StepIgnoresNonFiniteDrive)
+{
+	const double Bad[] = { std::nan(""), HUGE_VAL, -HUGE_VAL };
+	for (double D : Bad)
+	{
+		FPachinkoSim S;
+		ClearArena(S);
+		S.SpawnBall(FVector2D(400.0, 500.0), FVector2D::ZeroVector);
+		Run(S, 1.0, D);
+		CHECK(AllFinite(S));
+		// Treated as silence: the diaphragm must not have moved.
+		CHECK_NEAR(S.MemY[MembraneNodes / 2], 0.0, 1e-9);
+	}
+}
+
+TEST(Security_SpawnBallRejectsNonFinitePosition)
+{
+	FPachinkoSim S;
+	ClearArena(S);
+	S.SpawnBall(FVector2D(std::nan(""), 100.0), FVector2D::ZeroVector);
+	S.SpawnBall(FVector2D(100.0, HUGE_VAL), FVector2D::ZeroVector);
+	S.SpawnBall(FVector2D(-HUGE_VAL, 0.0), FVector2D::ZeroVector);
+	CHECK_EQ(S.Balls.Num(), 0);
+}
+
+TEST(Security_SpawnBallSanitisesVelocity)
+{
+	FPachinkoSim S;
+	ClearArena(S);
+	S.SpawnBall(FVector2D(400.0, 100.0), FVector2D(HUGE_VAL, std::nan("")));
+	S.SpawnBall(FVector2D(300.0, 100.0), FVector2D(1e300, -1e300));
+	CHECK_EQ(S.Balls.Num(), 2);
+	CHECK_NEAR(S.Balls[0].Vel.X, 0.0, 1e-12);
+	CHECK_NEAR(S.Balls[0].Vel.Y, 0.0, 1e-12);
+	CHECK(FMath::Abs(S.Balls[1].Vel.X) <= MaxBallSpeed && FMath::Abs(S.Balls[1].Vel.Y) <= MaxBallSpeed);
+	Run(S, 2.0);
+	CHECK(AllFinite(S));
+}
+
+TEST(Security_CorruptBallStateSelfHeals)
+{
+	FPachinkoSim S;
+	ClearArena(S);
+	S.SpawnBall(FVector2D(400.0, 500.0), FVector2D::ZeroVector);
+	S.Balls[0].Pos = FVector2D(std::nan(""), std::nan(""));
+	S.Balls[0].Vel = FVector2D(HUGE_VAL, -HUGE_VAL);
+	S.Step(Dt, 0.0);
+	CHECK(AllFinite(S));
+	CHECK(S.Balls[0].Pos.Y < 100.0); // put back at the top
+	Run(S, 1.0);
+	CHECK(AllFinite(S));
+}

@@ -1,4 +1,17 @@
 #include "MicInput.h"
+#include "Runtime/Launch/Resources/Version.h"
+
+// SAFETY: OnAudio() indexes the capture buffer as NumFrames * NumChannels. In engines before 5.3 the
+// callback's second argument counted total *samples*, not frames, which would make that an out-of-bounds
+// read. Refuse to compile on those versions instead of misreading memory.
+static_assert(ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 3),
+	"Racket's microphone capture needs Unreal Engine 5.3 or newer (AudioCaptureCore callback semantics)");
+
+namespace
+{
+	// ~1 second of drive samples. If the game thread stalls, drop the oldest instead of growing forever.
+	constexpr int32 MaxQueuedSamples = FMicInput::DriveRate;
+}
 
 FMicInput::FMicInput() {}
 
@@ -102,6 +115,10 @@ void FMicInput::OnAudio(const float* Data, int32 NumFrames, int32 NumChannels, i
 		FDriveSample S;
 		if (Accumulator.Push(Mono, InSampleRate, S))
 		{
+			if (Queue.Num() >= MaxQueuedSamples)
+			{
+				Queue.RemoveAt(0, Queue.Num() - MaxQueuedSamples / 2);
+			}
 			Queue.Add(S);
 		}
 	}

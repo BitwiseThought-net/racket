@@ -55,38 +55,158 @@ function Install-WingetPackage([string]$Id, [string]$Command) {
     Update-SessionPath
 }
 
-function Test-VsToolchain {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    if (-not (Test-Path $vswhere)) { return $false }
-    $path = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    return [bool]$path
+# Visual Studio components Unreal needs. The .NET Framework SDK is what UnrealBuildTool's
+# "Could not find NetFxSDK install dir" RulesError is about; it is NOT part of the C++ workload.
+$RequiredVsComponents = @(
+    'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+    'Microsoft.Net.Component.4.8.SDK',
+    'Microsoft.Net.Component.4.8.TargetingPack'
+)
+# Any Windows 10/11 SDK >= 10.0.18362 works, so this is only added when none is installed at all.
+$WindowsSdkComponent = 'Microsoft.VisualStudio.Component.Windows11SDK.22621'
+
+function Get-Vswhere {
+    $path = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $path) { return $path }
+    return $null
+}
+
+# Install path of the newest Visual Studio 2022 (any edition, including Build Tools), or $null.
+function Get-VsInstallPath {
+    $vswhere = Get-Vswhere
+    if (-not $vswhere) { return $null }
+    $path = & $vswhere -latest -products * -version '[17.0,18.0)' -property installationPath
+    if ($path) { return ($path | Select-Object -First 1) }
+    return $null
+}
+
+function Test-WindowsSdk {
+    $include = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Include'
+    if (-not (Test-Path $include)) { return $false }
+    foreach ($dir in (Get-ChildItem $include -Directory -ErrorAction SilentlyContinue)) {
+        if ($dir.Name -match '^10\.0\.(\d+)\.' -and [int]$Matches[1] -ge 18362) { return $true }
+    }
+    return $false
+}
+
+# UnrealBuildTool needs the .NET Framework SDK (4.6+).
+function Test-NetFxSdk {
+    $base = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\NETFXSDK'
+    if (-not (Test-Path $base)) { return $false }
+    return [bool](Get-ChildItem $base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^4\.(6|7|8)' })
+}
+
+# Which required components the newest VS 2022 does not have.
+function Get-MissingVsComponents {
+    $vswhere = Get-Vswhere
+    $missing = @()
+    foreach ($c in $RequiredVsComponents) {
+        $found = & $vswhere -latest -products * -version '[17.0,18.0)' -requires $c -property installationPath
+        if (-not $found) { $missing += $c }
+    }
+    if (-not (Test-WindowsSdk)) { $missing += $WindowsSdkComponent }
+    return $missing
+}
+
+# Runs a program and waits for it. If we are not already elevated, Windows shows its normal permission
+# (UAC) prompt for just this program; the rest of the build keeps running in this window.
+function Invoke-Elevated([string]$FilePath, [string[]]$ArgumentList) {
+    $params = @{ FilePath = $FilePath; ArgumentList = $ArgumentList; Wait = $true; PassThru = $true }
+    if (-not (Test-Admin)) { $params['Verb'] = 'RunAs' }
+    return Start-Process @params
+}
+
+function Test-VsInstallerRunning {
+    foreach ($proc in (Get-Process -ErrorAction SilentlyContinue)) {
+        if ($proc.ProcessName -in @('vs_installer', 'vs_installershell', 'vs_installerservice', 'vs_buildtools', 'vs_bootstrapper')) { return $true }
+        if ($proc.ProcessName -eq 'setup') {
+            try { if ($proc.Path -like '*Microsoft Visual Studio*Installer*') { return $true } } catch { }
+        }
+    }
+    return $false
+}
+
+# The Visual Studio installer can hand its work to a child process and exit early, so rather than
+# trusting the exit code alone, wait until the components actually show up (or the installer stops).
+function Wait-ForVsComponents([int]$TimeoutMinutes = 60) {
+    $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    $idleChecks = 0
+    while ((Get-Date) -lt $deadline) {
+        if (@(Get-MissingVsComponents).Count -eq 0) { return $true }
+        if (Test-VsInstallerRunning) { $idleChecks = 0 } else { $idleChecks++ }
+        if ($idleChecks -ge 3) { break }
+        Start-Sleep -Seconds 10
+    }
+    return (@(Get-MissingVsComponents).Count -eq 0)
+}
+
+# Adds components to an existing Visual Studio install. First choice is the Visual Studio Installer
+# that is already on the machine; if that does not work, the matching Microsoft bootstrapper is downloaded
+# (and its Microsoft signature verified) and used instead.
+function Install-VsComponents([string]$InstallPath, [string[]]$Components) {
+    Write-Host "Adding to Visual Studio: $($Components -join ', ') (this can take several minutes; Windows may ask for permission) ..."
+    $addArgs = @()
+    foreach ($c in $Components) { $addArgs += @('--add', $c) }
+
+    $setup = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\setup.exe'
+    if (Test-Path $setup) {
+        # NOTE: `setup.exe modify` has no --wait option (only the bootstrapper does); Start-Process -Wait plus
+        # Wait-ForVsComponents below take care of waiting.
+        $proc = Invoke-Elevated $setup (@('modify', '--installPath', "`"$InstallPath`"", '--quiet', '--norestart') + $addArgs)
+        Write-Host "Visual Studio Installer exit code: $($proc.ExitCode)"
+        if ($proc.ExitCode -in 0, 3010 -and (Wait-ForVsComponents)) { return }
+        Write-Warning 'The Visual Studio Installer did not add the components; trying the Microsoft bootstrapper instead.'
+    }
+
+    $productId = & (Get-Vswhere) -latest -products * -version '[17.0,18.0)' -property productId | Select-Object -First 1
+    $names = @{
+        'Microsoft.VisualStudio.Product.BuildTools'    = 'vs_BuildTools.exe'
+        'Microsoft.VisualStudio.Product.Community'     = 'vs_Community.exe'
+        'Microsoft.VisualStudio.Product.Professional'  = 'vs_Professional.exe'
+        'Microsoft.VisualStudio.Product.Enterprise'    = 'vs_Enterprise.exe'
+    }
+    $exeName = $names[[string]$productId]
+    if (-not $exeName) { throw "Could not add the Visual Studio components automatically (unrecognised Visual Studio edition '$productId')." }
+
+    $exe = Join-Path $env:TEMP $exeName
+    Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/$exeName" -OutFile $exe -UseBasicParsing
+    $sig = Get-AuthenticodeSignature $exe
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+        Remove-Item $exe -Force -ErrorAction SilentlyContinue
+        throw 'The downloaded Visual Studio bootstrapper is not validly signed by Microsoft; refusing to run it.'
+    }
+    $proc = Invoke-Elevated $exe (@('--installPath', "`"$InstallPath`"", '--quiet', '--norestart', '--wait') + $addArgs)
+    Write-Host "Visual Studio bootstrapper exit code: $($proc.ExitCode)"
+    if (-not ($proc.ExitCode -in 0, 3010 -and (Wait-ForVsComponents))) {
+        throw "Adding the Visual Studio components failed (installer exit code $($proc.ExitCode)). Logs: $env:TEMP\dd_*.log"
+    }
 }
 
 function Install-Prereqs {
     Write-Step 'Installing prerequisites'
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Write-Warning 'winget was not found. Install Git, CMake and Visual Studio 2022 (Desktop/Game development with C++) by hand, then re-run with -SkipPrereqs.'
+        Write-Warning 'winget was not found. Prerequisites could not be installed automatically. Update Windows (App Installer / winget), then re-run build.bat.'
         return
     }
     Install-WingetPackage -Id 'Git.Git' -Command 'git'
     Install-WingetPackage -Id 'Kitware.CMake' -Command 'cmake'
 
-    if (Test-VsToolchain) {
-        Write-Host 'A Visual Studio C++ toolchain is already installed.'
-    } else {
-        if (-not (Test-Admin)) {
-            throw 'Installing the Visual Studio C++ build tools needs administrator rights. Re-run from an elevated PowerShell (Run as administrator).'
-        }
-        Write-Host 'Installing Visual Studio 2022 Build Tools (C++ workload). This is a large download ...'
-        $components = '--wait --quiet --norestart --includeRecommended ' +
-            '--add Microsoft.VisualStudio.Workload.VCTools ' +
-            '--add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 ' +
-            '--add Microsoft.VisualStudio.Component.Windows11SDK.22621 ' +
-            '--add Microsoft.NetCore.Component.SDK'
-        winget install --id Microsoft.VisualStudio.2022.BuildTools -e --silent --accept-package-agreements --accept-source-agreements --override $components
+    $vsPath = Get-VsInstallPath
+    if (-not $vsPath) {
+        Write-Host 'Installing Visual Studio 2022 Build Tools (C++ and .NET Framework SDK). This is a large download ...'
+        $override = '--wait --quiet --norestart --includeRecommended --add Microsoft.VisualStudio.Workload.VCTools --add ' + $WindowsSdkComponent + ' ' +
+            (($RequiredVsComponents | ForEach-Object { "--add $_" }) -join ' ')
+        winget install --id Microsoft.VisualStudio.2022.BuildTools -e --silent --accept-package-agreements --accept-source-agreements --override $override
         # 3010 = success, reboot required.
         if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "Visual Studio Build Tools install failed (exit code $LASTEXITCODE)." }
         Update-SessionPath
+    } else {
+        $missing = @(Get-MissingVsComponents)
+        if ($missing.Count -eq 0) {
+            Write-Host "Visual Studio 2022 at $vsPath has all required components."
+        } else {
+            Install-VsComponents -InstallPath $vsPath -Components $missing
+        }
     }
 
     if (-not (Find-UeRoot $UeRoot)) {
@@ -129,6 +249,11 @@ Epic distributes Unreal Engine only through the Epic Games Launcher (Epic accoun
     $ver = Get-UeVersion $ue
     if ($ver -and $ver -lt [version]'5.3') {
         throw "Unreal Engine $ver found at $ue, but Racket needs 5.3 or newer (microphone capture API)."
+    }
+
+    if (-not (Test-NetFxSdk)) {
+        throw ("The .NET Framework SDK (4.6 or newer) was not found, so UnrealBuildTool would fail with " +
+               "'Could not find NetFxSDK install dir'. Run .\build.ps1 without -SkipPrereqs and it will install it.")
     }
 
     Write-Step "Packaging the standalone game with Unreal Engine $ver ($ue), configuration: $Config"

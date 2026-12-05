@@ -167,3 +167,28 @@ TEST(Constants_AudioDriveRateMatchesPhysicsStepRate)
 {
 	CHECK_EQ(DriveRate, static_cast<int32>(PachinkoConfig::StepRate));
 }
+
+// ---------------------------------------------------------------- hostile / malformed input
+
+TEST(Security_AccumulatorTreatsNonFiniteSamplesAsSilence)
+{
+	FDriveAccumulator A;
+	FDriveSample S;
+	const double Bad[] = { std::nan(""), HUGE_VAL, -HUGE_VAL };
+	for (int i = 0; i < 99; ++i) { A.Push(Bad[i % 3], 48000, S); }
+	CHECK(A.Push(Bad[0], 48000, S));
+	CHECK(std::isfinite(S.Avg) && std::isfinite(S.Rms));
+	CHECK_NEAR(S.Avg, 0.0, 1e-12);
+	CHECK_NEAR(S.Rms, 0.0, 1e-12);
+}
+
+TEST(Security_MapDriveGivesZeroForNonFiniteInput)
+{
+	const float NaN = std::nanf("");
+	CHECK_NEAR(MapDrive(FDriveSample{ NaN, NaN }, 12.0), 0.0, 1e-12);
+	CHECK_NEAR(MapDrive(FDriveSample{ 0.f, NaN }, 12.0), 0.0, 1e-12);
+	CHECK_NEAR(MapDrive(FDriveSample{ NaN, 0.5f }, 12.0), 0.0, 1e-12);
+	CHECK_NEAR(MapDrive(FDriveSample{ 0.f, 0.5f }, HUGE_VAL), 0.0, 1e-12);
+	CHECK_NEAR(MapDrive(FDriveSample{ 0.f, 0.5f }, std::nan("")), 0.0, 1e-12);
+	CHECK(std::isfinite(MapDrive(FDriveSample{ 1e30f, 1e30f }, 1e300)));
+}
