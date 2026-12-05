@@ -86,7 +86,6 @@ void FMicInput::OnAudio(const float* Data, int32 NumFrames, int32 NumChannels, i
 	}
 	SampleRate.store(InSampleRate);
 
-	const double WindowSize = static_cast<double>(InSampleRate) / DriveRate;
 	float BlockPeak = 0.f;
 
 	FScopeLock ScopeLock(&Lock);
@@ -100,22 +99,10 @@ void FMicInput::OnAudio(const float* Data, int32 NumFrames, int32 NumChannels, i
 		Mono /= NumChannels;
 
 		BlockPeak = FMath::Max(BlockPeak, static_cast<float>(FMath::Abs(Mono)));
-		SumSigned += Mono;
-		SumSquares += Mono * Mono;
-		++WindowCount;
-		WindowFill += 1.0;
-
-		if (WindowFill >= WindowSize)
+		FDriveSample S;
+		if (Accumulator.Push(Mono, InSampleRate, S))
 		{
-			FDriveSample S;
-			S.Avg = static_cast<float>(SumSigned / WindowCount);
-			S.Rms = static_cast<float>(FMath::Sqrt(SumSquares / WindowCount));
 			Queue.Add(S);
-
-			WindowFill -= WindowSize;
-			SumSigned = 0.0;
-			SumSquares = 0.0;
-			WindowCount = 0;
 		}
 	}
 	PeakLevel.store(BlockPeak);

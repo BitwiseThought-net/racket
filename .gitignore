@@ -9,3 +9,10 @@ Packaged/
 *.sln
 *.vcxproj*
 *.xcworkspace
+
+# Build/test output
+build/
+ci-out/
+*.gcda
+*.gcno
+__pycache__/

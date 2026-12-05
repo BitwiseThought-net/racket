@@ -8,13 +8,8 @@
 #include "CoreMinimal.h"
 #include "HAL/CriticalSection.h"
 #include "AudioCaptureCore.h"
+#include "DriveAudio.h"
 #include <atomic>
-
-struct FDriveSample
-{
-	float Avg = 0.f; // signed mean of the window
-	float Rms = 0.f; // loudness of the window
-};
 
 class FMicInput
 {
@@ -33,7 +28,7 @@ public:
 	// Pops the oldest pending drive sample. Returns false when none is available.
 	bool PopDrive(FDriveSample& Out);
 
-	static constexpr int32 DriveRate = 480;
+	static constexpr int32 DriveRate = RacketAudio::DriveRate;
 
 private:
 	void OnAudio(const float* Data, int32 NumFrames, int32 NumChannels, int32 InSampleRate);
@@ -42,11 +37,8 @@ private:
 	bool bRunning = false;
 
 	FCriticalSection Lock;
-	TArray<FDriveSample> Queue; // guarded by Lock
-	double WindowFill = 0.0;    // guarded by Lock (audio thread only, really)
-	double SumSigned = 0.0;
-	double SumSquares = 0.0;
-	int32 WindowCount = 0;
+	TArray<FDriveSample> Queue;      // guarded by Lock
+	FDriveAccumulator Accumulator;   // guarded by Lock (audio thread only, really)
 
 	std::atomic<int32> SampleRate{ 0 };
 	std::atomic<float> PeakLevel{ 0.f };

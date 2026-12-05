@@ -1,0 +1,169 @@
+// Tests for the audio -> diaphragm-drive logic (DriveAudio.h).
+#include "TestFramework.h"
+#include "DriveAudio.h"
+#include "PachinkoSim.h"
+
+using namespace RacketAudio;
+
+TEST(Accumulator_EmitsOneWindowPer100SamplesAt48k)
+{
+	FDriveAccumulator A;
+	FDriveSample S;
+	int Emitted = 0;
+	for (int i = 0; i < 1000; ++i)
+	{
+		if (A.Push(0.5, 48000, S))
+		{
+			++Emitted;
+			CHECK_NEAR(S.Avg, 0.5, 1e-6);
+			CHECK_NEAR(S.Rms, 0.5, 1e-6);
+		}
+	}
+	CHECK_EQ(Emitted, 10);
+}
+
+TEST(Accumulator_FirstWindowCompletesOnTheHundredthSample)
+{
+	FDriveAccumulator A;
+	FDriveSample S;
+	for (int i = 0; i < 99; ++i)
+	{
+		CHECK(!A.Push(0.1, 48000, S));
+	}
+	CHECK(A.Push(0.1, 48000, S));
+}
+
+TEST(Accumulator_SineHasZeroMeanAndRmsOverRootTwo)
+{
+	// 480 Hz at 48 kHz: each 100-sample window is exactly one cycle.
+	FDriveAccumulator A;
+	FDriveSample S;
+	int Emitted = 0;
+	for (int i = 0; i < 4800; ++i)
+	{
+		const double Sample = 0.5 * std::sin(2.0 * 3.14159265358979 * 480.0 * i / 48000.0);
+		if (A.Push(Sample, 48000, S))
+		{
+			++Emitted;
+			CHECK_NEAR(S.Avg, 0.0, 1e-5);
+			CHECK_NEAR(S.Rms, 0.5 / std::sqrt(2.0), 1e-4);
+		}
+	}
+	CHECK_EQ(Emitted, 48);
+}
+
+TEST(Accumulator_HandlesFractionalWindowsAt44100)
+{
+	FDriveAccumulator A;
+	FDriveSample S;
+	int Emitted = 0;
+	for (int i = 0; i < 44100 * 10; ++i)
+	{
+		if (A.Push(0.2, 44100, S))
+		{
+			++Emitted;
+		}
+	}
+	CHECK(Emitted >= 4799 && Emitted <= 4800); // 480 windows per second
+}
+
+TEST(Accumulator_IgnoresInvalidSampleRates)
+{
+	FDriveAccumulator A;
+	FDriveSample S;
+	CHECK(!A.Push(1.0, 0, S));
+	CHECK(!A.Push(1.0, -48000, S));
+	for (int i = 0; i < 99; ++i)
+	{
+		CHECK(!A.Push(0.3, 48000, S));
+	}
+	CHECK(A.Push(0.3, 48000, S));
+	CHECK_NEAR(S.Avg, 0.3, 1e-6); // the invalid pushes left no residue
+}
+
+TEST(Accumulator_ResetDiscardsAPartialWindow)
+{
+	FDriveAccumulator A;
+	FDriveSample S;
+	for (int i = 0; i < 50; ++i)
+	{
+		A.Push(1.0, 48000, S);
+	}
+	A.Reset();
+	for (int i = 0; i < 99; ++i)
+	{
+		CHECK(!A.Push(0.0, 48000, S));
+	}
+	CHECK(A.Push(0.0, 48000, S));
+	CHECK_NEAR(S.Avg, 0.0, 1e-9);
+}
+
+TEST(Accumulator_ConsecutiveWindowsAreIndependent)
+{
+	FDriveAccumulator A;
+	FDriveSample S;
+	for (int i = 0; i < 100; ++i) { A.Push(1.0, 48000, S); }
+	CHECK_NEAR(S.Avg, 1.0, 1e-6);
+	for (int i = 0; i < 100; ++i) { A.Push(-1.0, 48000, S); }
+	CHECK_NEAR(S.Avg, -1.0, 1e-6);
+	CHECK_NEAR(S.Rms, 1.0, 1e-6);
+}
+
+TEST(MapDrive_SilenceAndNoiseAreGatedToZero)
+{
+	CHECK_NEAR(MapDrive(FDriveSample{ 0.f, 0.f }, 12.0), 0.0, 1e-12);
+	CHECK_NEAR(MapDrive(FDriveSample{ 0.5f, 0.003f }, 12.0), 0.0, 1e-12); // below the gate, whatever Avg says
+}
+
+TEST(MapDrive_LoudnessPushesTheDiaphragmUp)
+{
+	const double D = MapDrive(FDriveSample{ 0.f, 0.05f }, 12.0);
+	CHECK(D > 0.3);
+	CHECK(D < 1.0);
+}
+
+TEST(MapDrive_HigherSensitivityGivesMoreDrive)
+{
+	const FDriveSample S{ 0.f, 0.02f };
+	CHECK(MapDrive(S, 5.0) < MapDrive(S, 12.0));
+	CHECK(MapDrive(S, 12.0) < MapDrive(S, 60.0));
+}
+
+TEST(MapDrive_SaturatesAtOne)
+{
+	const double D = MapDrive(FDriveSample{ 0.f, 0.9f }, 200.0);
+	CHECK(D <= 1.0);
+	CHECK(D > 0.999);
+}
+
+TEST(MapDrive_WaveformTermCanPullTheDiaphragmDown)
+{
+	CHECK(MapDrive(FDriveSample{ -0.1f, 0.01f }, 12.0) < 0.0);
+}
+
+TEST(MapDrive_CustomGateIsHonoured)
+{
+	const FDriveSample S{ 0.f, 0.05f };
+	CHECK_NEAR(MapDrive(S, 12.0, 0.1), 0.0, 1e-12);
+	CHECK(MapDrive(S, 12.0, 0.0) > 0.0);
+}
+
+TEST(SynthDrive_StaysWithinItsDocumentedRange)
+{
+	CHECK_NEAR(SynthDrive(0.0), 0.35, 1e-12);
+	double Lo = 1e9, Hi = -1e9;
+	for (int i = 0; i <= 1000; ++i)
+	{
+		const double V = SynthDrive(2.0 * 3.14159265358979 * i / 1000.0);
+		Lo = FMath::Min(Lo, V);
+		Hi = FMath::Max(Hi, V);
+	}
+	CHECK(Lo >= -0.3 - 1e-9);
+	CHECK(Hi <= 1.0 + 1e-9);
+	CHECK(Hi > 0.99);
+}
+
+TEST(Constants_AudioDriveRateMatchesPhysicsStepRate)
+{
+	CHECK_EQ(DriveRate, static_cast<int32>(PachinkoConfig::StepRate));
+}

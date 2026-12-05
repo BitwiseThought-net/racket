@@ -1,0 +1,179 @@
+name: CI
+
+# Builds and runs the unit tests on Linux and Windows, measures coverage, and (on pushes to the
+# default branch) regenerates the status badges shown in README.md.
+#
+# The tests cover the engine-independent core (physics, layout, scoring, audio mapping). They need
+# only a C++17 compiler and CMake, so they run on stock GitHub runners with no Unreal Engine.
+# Building the actual game needs Unreal Engine; see the optional `unreal-package` job below.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux,   os: ubuntu-latest,  configure: "-G Ninja -DCMAKE_BUILD_TYPE=Release" }
+          - { name: windows, os: windows-latest, configure: "-A x64" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja (Linux)
+        if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure
+        run: cmake -S Tests -B build ${{ matrix.configure }}
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          mkdir -p ci-out
+          ./build/bin/racket_tests | tee ci-out/test.log
+
+      - name: Run CI-script tests (Python)
+        if: matrix.name == 'linux'
+        run: |
+          set -o pipefail
+          python3 -m unittest discover -s scripts/tests -v 2>&1 | tee ci-out/python-tests.log
+
+      - name: Upload test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-${{ matrix.name }}
+          path: ci-out/
+          if-no-files-found: warn
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Build with gcov, run tests, enforce threshold
+        run: |
+          mkdir -p ci-out
+          ./scripts/coverage.sh --threshold 95 --json ci-out/coverage.json --markdown ci-out/coverage.md
+
+      - name: Publish coverage to the job summary
+        if: always()
+        run: |
+          if [ -f ci-out/coverage.md ]; then cat ci-out/coverage.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: ci-out/
+          if-no-files-found: warn
+
+  badges:
+    name: update badges
+    needs: [test, coverage]
+    # Run even when tests failed, so the badges turn red instead of staying stale-green.
+    if: ${{ always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download test logs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: test-*
+          path: ci-out
+
+      - name: Download coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage
+          path: ci-out/coverage
+        continue-on-error: true
+
+      - name: Work out the overall result
+        id: result
+        run: |
+          T="${{ needs.test.result }}"
+          C="${{ needs.coverage.result }}"
+          if [ "$T" = failure ] || [ "$C" = failure ]; then R=failure
+          elif [ "$T" = cancelled ] || [ "$C" = cancelled ]; then R=cancelled
+          elif [ "$T" = success ] && [ "$C" = success ]; then R=success
+          else R=unknown; fi
+          echo "result=$R" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Generate badges
+        run: |
+          python3 scripts/make_badges.py --out badges \
+            --linux-log ci-out/test-linux/test.log \
+            --windows-log ci-out/test-windows/test.log \
+            --coverage-json ci-out/coverage/coverage.json \
+            --result "${{ steps.result.outputs.result }}"
+
+      - name: Commit badges
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add badges
+          if git diff --cached --quiet; then
+            echo "Badges unchanged."
+            exit 0
+          fi
+          git commit -m "chore: update badges [skip ci]"
+          for attempt in 1 2 3; do
+            git push && exit 0
+            git pull --rebase origin "${{ github.ref_name }}"
+          done
+          echo "Could not push badges after 3 attempts" >&2
+          exit 1
+
+  # Optional and informational: builds the standalone game with Unreal Engine and smoke-tests it.
+  # Hosted runners do not have Unreal Engine, so this only runs on a self-hosted runner that has it.
+  # To enable: register a runner labelled `unreal` with the engine installed, set UE_ROOT in the
+  # runner's environment, and set the repository variable UNREAL_SELF_HOSTED to `true`.
+  unreal-package:
+    name: package game (self-hosted)
+    if: ${{ vars.UNREAL_SELF_HOSTED == 'true' }}
+    runs-on: [self-hosted, linux, unreal]
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build standalone game
+        run: ./build.sh --skip-prereqs
+
+      - name: Smoke test (headless start-up and quit)
+        run: ./run.sh --smoke
+
+      - name: Upload packaged game
+        uses: actions/upload-artifact@v4
+        with:
+          name: racket-linux
+          path: Packaged/
+          retention-days: 7
