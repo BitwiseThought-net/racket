@@ -8,7 +8,10 @@
 namespace
 {
 	constexpr double StepDt = 1.0 / PachinkoConfig::StepRate;
-	constexpr double NoiseGate = 0.004; // RMS below this is treated as silence
+
+	// One audio drive sample is consumed per physics step, so the rates must match.
+	static_assert(RacketAudio::DriveRate == static_cast<int32>(PachinkoConfig::StepRate),
+		"Audio drive rate must equal the physics step rate");
 }
 
 ARacketGameMode::ARacketGameMode()
@@ -120,8 +123,7 @@ void ARacketGameMode::HandleInput(float DeltaSeconds)
 }
 
 // Turns the latest microphone sample (and/or the SPACE simulator) into a drive value in [-1, 1].
-//   Rms term  -> membrane bulges UP with loudness (this is what launches the ball)
-//   Avg term  -> membrane follows the actual low-frequency waveform (visible vibration)
+// The mapping itself lives in DriveAudio.h (RacketAudio::MapDrive) so it can be unit-tested.
 double ARacketGameMode::NextDrive(double Dt)
 {
 	double Drive = 0.0;
@@ -139,19 +141,14 @@ double ARacketGameMode::NextDrive(double Dt)
 			LastSample.Rms *= 0.98f;
 		}
 
-		if (LastSample.Rms > NoiseGate)
-		{
-			const double Loud = LastSample.Rms - NoiseGate;
-			const double Wave = LastSample.Avg;
-			Drive = std::tanh(static_cast<double>(Sensitivity) * (0.7 * Wave + 0.9 * Loud));
-		}
+		Drive = RacketAudio::MapDrive(LastSample, static_cast<double>(Sensitivity));
 	}
 
 	if (bSpaceHeld)
 	{
 		// Fake "sound": a pulsing ~9 Hz thump so the game is playable without a microphone.
 		SynthPhase += Dt * 2.0 * 3.14159265358979 * 9.0;
-		Drive += 0.35 + 0.65 * std::sin(SynthPhase);
+		Drive += RacketAudio::SynthDrive(SynthPhase);
 	}
 
 	return FMath::Clamp(Drive, -1.0, 1.0);
