@@ -45,13 +45,12 @@ namespace
 		return true;
 	}
 
-	FPachinkoCup MakeCup(double CenterX, double TopY, double Width, double Height, int32 Score)
+	FPachinkoCup MakeCup(double CenterX, double TopY, double Width, int32 Score)
 	{
 		FPachinkoCup C;
 		C.CenterX = CenterX;
 		C.TopY = TopY;
 		C.Width = Width;
-		C.Height = Height;
 		C.Score = Score;
 		return C;
 	}
@@ -88,51 +87,74 @@ TEST(Generate_NarrowerCupsScoreMore)
 	CHECK_EQ(S.Cups[5].Score, 10);
 }
 
-TEST(Generate_CupsStayInsideFieldAboveDiaphragmAndDontOverlap)
+namespace
 {
-	for (int Seed = 1; Seed <= 40; ++Seed)
+	double RectGap(double AX0, double AY0, double AX1, double AY1, double BX0, double BY0, double BX1, double BY1)
+	{
+		const double Dx = FMath::Max(0.0, FMath::Max(AX0 - BX1, BX0 - AX1));
+		const double Dy = FMath::Max(0.0, FMath::Max(AY0 - BY1, BY0 - AY1));
+		return FMath::Sqrt(Dx * Dx + Dy * Dy);
+	}
+	double CupGap(const FPachinkoCup& A, const FPachinkoCup& B)
+	{
+		const double H = A.Wall * 0.5, G = B.Wall * 0.5;
+		return RectGap(A.Left() - H, A.TopY - H, A.Right() + H, A.Bottom() + H,
+			B.Left() - G, B.TopY - G, B.Right() + G, B.Bottom() + G);
+	}
+	// Highest point the diaphragm surface reaches (flex + overshoot clamp + half its thickness).
+	constexpr double MembraneTopMost = MembraneY - MembraneMaxDisp * 1.2 - 3.0;
+}
+
+TEST(Generate_CupsKeepAFullBallGapFromWallsEachOtherAndTheDiaphragm)
+{
+	// 300 seeds: no cup may ever sit closer than MinGap (> a ball's width) to anything,
+	// or a ball could wedge in the slot and never fall.
+	for (int Seed = 1; Seed <= 300; ++Seed)
 	{
 		FPachinkoSim S;
 		S.Generate(Seed);
+		CHECK_EQ(S.Cups.Num(), 6);
 		for (int32 i = 0; i < S.Cups.Num(); ++i)
 		{
 			const FPachinkoCup& C = S.Cups[i];
-			CHECK(C.Left() >= 26.0 - 1e-9);
-			CHECK(C.Right() <= FieldW - 26.0 + 1e-9);
+			CHECK(C.Left() - C.Wall * 0.5 >= MinGap - 1e-9);
+			CHECK(C.Right() + C.Wall * 0.5 <= FieldW - MinGap + 1e-9);
 			CHECK(C.TopY >= 640.0 - 1e-9);
-			CHECK(C.Bottom() < MembraneY - 50.0);
+			CHECK(MembraneTopMost - (C.Bottom() + C.Wall * 0.5) >= MinGap - 1e-9);
+			CHECK(C.Width - C.Wall > 2.0 * BallRadius); // a ball fits inside
 			for (int32 j = i + 1; j < S.Cups.Num(); ++j)
 			{
-				const FPachinkoCup& O = S.Cups[j];
-				const bool bOverlap =
-					FMath::Abs(C.CenterX - O.CenterX) < (C.Width + O.Width) * 0.5 + 34.0 &&
-					FMath::Abs((C.TopY + C.Height * 0.5) - (O.TopY + O.Height * 0.5)) < (C.Height + O.Height) * 0.5 + 50.0;
-				CHECK(!bOverlap);
+				CHECK(CupGap(C, S.Cups[j]) >= MinGap - 1e-9);
 			}
 		}
 	}
 }
 
-TEST(Generate_PinsAreInBoundsSpacedApartAndClearOfCups)
+TEST(Generate_PinsKeepAFullBallGapFromWallsCupsEachOtherAndTheDiaphragm)
 {
-	for (int Seed = 1; Seed <= 20; ++Seed)
+	for (int Seed = 1; Seed <= 100; ++Seed)
 	{
 		FPachinkoSim S;
 		S.Generate(Seed);
+		CHECK(S.Pins.Num() > 40);
 		for (int32 i = 0; i < S.Pins.Num(); ++i)
 		{
 			const FVector2D P = S.Pins[i].Pos;
-			CHECK(P.X >= 24.0 && P.X <= FieldW - 24.0);
-			CHECK(P.Y >= 130.0 && P.Y <= 960.0);
+			const double R = S.Pins[i].Radius;
+			CHECK(P.X - R >= MinGap - 1e-9);                 // left wall
+			CHECK(FieldW - (P.X + R) >= MinGap - 1e-9);      // right wall
+			CHECK(P.Y - R >= 100.0);                         // ceiling
+			CHECK(MembraneTopMost - (P.Y + R) >= MinGap - 1e-9);
 			for (const FPachinkoCup& C : S.Cups)
 			{
-				const bool bInKeepOut = P.X > C.Left() - 40.0 && P.X < C.Right() + 40.0 &&
-					P.Y > C.TopY - 40.0 && P.Y < C.Bottom() + 30.0;
-				CHECK(!bInKeepOut);
+				const double H = C.Wall * 0.5;
+				const double Gap = RectGap(P.X, P.Y, P.X, P.Y, C.Left() - H, C.TopY - H, C.Right() + H, C.Bottom() + H) - R;
+				CHECK(Gap >= MinGap - 1e-9);
 			}
 			for (int32 j = i + 1; j < S.Pins.Num(); ++j)
 			{
-				CHECK(FVector2D::DistSquared(P, S.Pins[j].Pos) >= 54.0 * 54.0 - 1e-6);
+				const double Gap = FMath::Sqrt(FVector2D::DistSquared(P, S.Pins[j].Pos)) - R - S.Pins[j].Radius;
+				CHECK(Gap >= MinGap - 1e-9);
 			}
 		}
 	}
@@ -294,11 +316,14 @@ TEST(Ball_ResolvesBeingExactlyOnACupWallWithoutNaN)
 {
 	FPachinkoSim S;
 	ClearArena(S);
-	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 60.0, 10));
-	S.SpawnBall(FVector2D(S.Cups[0].Left(), 630.0), FVector2D::ZeroVector); // dead centre of the wall
+	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 10));
+	// Dead centre of the bowl's wall: exactly on a joint of the arc's centre line.
+	S.SpawnBall(S.Cups[0].ArcPoint(7), FVector2D::ZeroVector);
 	S.Step(Dt, 0.0);
 	CHECK(AllFinite(S));
-	CHECK_NEAR(S.Balls[0].Pos.X, S.Cups[0].Left() - (BallRadius + 3.0), 0.5);
+	// Pushed clear of the wall (one ball radius + half the wall) to one side or the other.
+	const double R = (S.Balls[0].Pos - FVector2D(400.0, S.Cups[0].TopY)).Size();
+	CHECK_NEAR(std::fabs(R - 45.0), BallRadius + 3.0, 1.5);
 }
 
 TEST(Ball_SafetyNetStopsTunnellingThroughTheDiaphragm)
@@ -347,45 +372,111 @@ TEST(Balls_ExactlyCoincidentBallsDoNotProduceNaN)
 
 // ---------------------------------------------------------------- cups and scoring
 
-TEST(Cup_ScoresOnceWhenABallDropsIn)
+TEST(Cup_ScoresOnceThenTheBallVanishesAndANewOneDrops)
 {
 	FPachinkoSim S;
 	ClearArena(S);
-	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 60.0, 50));
+	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 50));
 	S.SpawnBall(FVector2D(400.0, 400.0), FVector2D::ZeroVector);
 
-	Run(S, 1.0);
+	// Run until it scores.
+	int Guard = 0;
+	while (S.Score == 0 && Guard++ < static_cast<int>(3.0 * StepRate)) { S.Step(Dt, 0.0); }
 	CHECK_EQ(S.Score, 50);
 	CHECK_EQ(S.Popups.Num(), 1);
 	CHECK_EQ(S.Popups[0].Score, 50);
 	CHECK(S.Cups[0].Flash > 0.0);
+	CHECK_EQ(S.Balls.Num(), 1);
+	CHECK(S.Balls[0].bScored);
 
-	Run(S, 2.0); // still resting in the cup: must not score again
-	CHECK_EQ(S.Score, 50);
-	CHECK_EQ(S.Popups.Num(), 0); // popup has expired
-	CHECK(S.Balls[0].Pos.X > S.Cups[0].Left() && S.Balls[0].Pos.X < S.Cups[0].Right());
+	Run(S, CaughtLifetime * 0.5); // still sitting in the cup, not yet replaced
+	CHECK_EQ(S.Balls.Num(), 1);
+	CHECK(S.Balls[0].bScored);
+
+	Run(S, CaughtLifetime * 0.5 + 0.1); // gone, and a fresh ball spawned at the top
+	CHECK_EQ(S.Balls.Num(), 1);
+	CHECK(!S.Balls[0].bScored);
+	CHECK(S.Balls[0].Pos.Y < 200.0);
+	CHECK_EQ(S.Score, 50); // vanishing never scores again
 }
 
-TEST(Cup_SpitsAStuckBallBackOut)
+TEST(Cup_CaughtBallIgnoresTheDiaphragmAndOtherBalls)
 {
 	FPachinkoSim S;
 	ClearArena(S);
-	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 60.0, 50));
-	S.SpawnBall(FVector2D(400.0, 400.0), FVector2D::ZeroVector);
-	double MinVy = 0.0;
-	for (int i = 0; i < static_cast<int>(8.0 * StepRate); ++i)
+	S.Cups.Add(MakeCup(400.0, 900.0, 90.0, 50)); // bowl bottom at 945, close to the diaphragm
+	S.SpawnBall(FVector2D(400.0, 930.0), FVector2D::ZeroVector);
+	S.Step(Dt, 0.0);
+	CHECK(S.Balls[0].bScored);
+
+	// Blast the diaphragm at full drive and fire a free ball straight into the caught one.
+	const FVector2D Before = S.Balls[0].Pos;
+	S.SpawnBall(FVector2D(400.0, 800.0), FVector2D(0.0, 600.0));
+	const double Rest = CaughtLifetime * 0.5;
+	for (int i = 0; i < static_cast<int>(Rest * StepRate); ++i)
+	{
+		S.Step(Dt, 1.0);
+		if (!S.Balls[0].bScored) { break; }
+		CHECK(S.Balls[0].Vel.Y >= -1e-9 || S.Balls[0].Pos.Y >= Before.Y - 30.0); // never launched upward
+	}
+	CHECK(S.Balls[0].bScored);
+	CHECK(S.Balls[0].Pos.Y > Before.Y - 30.0);
+}
+
+TEST(Cup_IsAnUpwardOpeningSemicircle)
+{
+	const FPachinkoCup C = MakeCup(400.0, 600.0, 90.0, 10);
+	CHECK_NEAR(C.Depth(), 45.0, 1e-9);
+	CHECK_NEAR(C.Bottom(), 645.0, 1e-9);
+	CHECK_NEAR(C.ArcPoint(0).X, C.Left(), 1e-9);
+	CHECK_NEAR(C.ArcPoint(0).Y, 600.0, 1e-9);
+	CHECK_NEAR(C.ArcPoint(FPachinkoCup::ArcSegments).X, C.Right(), 1e-9);
+	CHECK_NEAR(C.ArcPoint(FPachinkoCup::ArcSegments / 2).X, 400.0, 1e-9);
+	CHECK_NEAR(C.ArcPoint(FPachinkoCup::ArcSegments / 2).Y, 645.0, 1e-9); // lowest point at the middle
+	for (int i = 0; i <= FPachinkoCup::ArcSegments; ++i)
+	{
+		const FVector2D P = C.ArcPoint(i);
+		CHECK_NEAR((P - FVector2D(400.0, 600.0)).Size(), 45.0, 1e-9); // every point on the circle
+		CHECK(P.Y >= 600.0 - 1e-9);                                   // never above the rim
+	}
+}
+
+TEST(Cup_BallSettlesAtTheBottomOfTheBowl)
+{
+	// Drop a ball well off-centre: it must roll down the curved wall toward the middle, not stick to the side.
+	FPachinkoSim S;
+	ClearArena(S);
+	S.Cups.Add(MakeCup(400.0, 600.0, 126.0, 10)); // radius 63
+	S.SpawnBall(FVector2D(400.0 - 35.0, 560.0), FVector2D::ZeroVector);
+	for (int i = 0; i < static_cast<int>(0.9 * StepRate); ++i)
 	{
 		S.Step(Dt, 0.0);
-		MinVy = FMath::Min(MinVy, S.Balls[0].Vel.Y);
+		if (S.Balls[0].bScored) { break; }
 	}
-	CHECK(MinVy < -500.0); // the -650 ejection pop
+	CHECK_EQ(S.Score, 10);
+	CHECK(S.Balls[0].Pos.Y > 600.0);
+	CHECK((S.Balls[0].Pos - FVector2D(400.0, 600.0)).Size() < 63.0 - 3.0); // inside the inner surface
+}
+
+TEST(Cup_BoundingBoxCornersAreOpenSpace)
+{
+	// The corner of the bowl's bounding box (below the rim, outside the arc) is empty: a ball passes straight by.
+	FPachinkoSim S;
+	ClearArena(S);
+	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 10)); // outer edge at x = 355 - 3
+	S.SpawnBall(FVector2D(355.0 - 3.0 - BallRadius - 2.0, 500.0), FVector2D::ZeroVector);
+	const double X0 = S.Balls[0].Pos.X;
+	Run(S, 0.6);
+	CHECK(S.Balls[0].Pos.Y > 640.0); // it fell past the cup's rim level and beyond
+	CHECK_NEAR(S.Balls[0].Pos.X, X0, 1.0);
+	CHECK_EQ(S.Score, 0);
 }
 
 TEST(Cup_MissedBallDoesNotScore)
 {
 	FPachinkoSim S;
 	ClearArena(S);
-	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 60.0, 50));
+	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 50));
 	S.SpawnBall(FVector2D(150.0, 400.0), FVector2D::ZeroVector);
 	Run(S, 3.0);
 	CHECK_EQ(S.Score, 0);
@@ -397,7 +488,7 @@ TEST(Ball_WedgedBesideACupIsPoppedLoose)
 	// the ball, so a ball can come to rest wedged on top of it: touching the wall and the cup's rim.
 	FPachinkoSim S;
 	ClearArena(S);
-	S.Cups.Add(MakeCup(71.0, 700.0, 90.0, 60.0, 10)); // Left() == 26
+	S.Cups.Add(MakeCup(71.0, 700.0, 90.0, 10)); // Left() == 26
 	S.SpawnBall(FVector2D(BallRadius, 687.96), FVector2D::ZeroVector);
 
 	// It must stay put (not fall into the gap, not score)...

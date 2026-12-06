@@ -3,6 +3,10 @@
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/ConfigCacheIni.h"
+#include "GameFramework/PlayerInput.h"
 #include <cmath>
 
 namespace
@@ -26,6 +30,9 @@ void ARacketGameMode::BeginPlay()
 {
 	Super::BeginPlay();
 
+	bScreensaver = FParse::Param(FCommandLine::Get(), TEXT("screensaver"));
+	LoadSettings();
+
 	Sim.Generate(static_cast<int32>(FPlatformTime::Cycles()));
 
 	FString Status;
@@ -48,6 +55,7 @@ void ARacketGameMode::BeginPlay()
 
 void ARacketGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	SaveSettings();
 	Mic.Stop();
 	Super::EndPlay(EndPlayReason);
 }
@@ -70,8 +78,91 @@ void ARacketGameMode::Tick(float DeltaSeconds)
 	}
 
 	// Smoothed meter for the HUD.
-	const float Peak = FMath::Clamp(Mic.GetPeakLevel() * Sensitivity, 0.f, 1.f);
+	const float Peak = bMicMuted ? 0.f : FMath::Clamp(Mic.GetPeakLevel() * Sensitivity, 0.f, 1.f);
 	MeterLevel = FMath::Max(Peak, MeterLevel - DeltaSeconds * 1.5f);
+}
+
+namespace
+{
+	const TCHAR* SettingsSection = TEXT("/Script/Racket.RacketSettings");
+}
+
+// Settings (sensitivity, mic mute) persist in Saved/Config/<platform>/GameUserSettings.ini, so the windowed game
+// (which is also the screensaver's configuration mode) and the screensaver share them.
+void ARacketGameMode::LoadSettings()
+{
+	if (!GConfig)
+	{
+		return;
+	}
+	float S = Sensitivity;
+	if (GConfig->GetFloat(SettingsSection, TEXT("Sensitivity"), S, GGameUserSettingsIni) && std::isfinite(S))
+	{
+		Sensitivity = FMath::Clamp(S, 1.f, 200.f);
+	}
+	bool bMuted = bMicMuted;
+	if (GConfig->GetBool(SettingsSection, TEXT("MicMuted"), bMuted, GGameUserSettingsIni))
+	{
+		bMicMuted = bMuted;
+	}
+}
+
+void ARacketGameMode::SaveSettings() const
+{
+	// The screensaver only reads the settings; it never changes them.
+	if (!GConfig || bScreensaver)
+	{
+		return;
+	}
+	GConfig->SetFloat(SettingsSection, TEXT("Sensitivity"), Sensitivity, GGameUserSettingsIni);
+	GConfig->SetBool(SettingsSection, TEXT("MicMuted"), bMicMuted, GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
+}
+
+// Screensaver behaviour: any key, mouse button or real mouse movement ends it. Returns true if it quit.
+bool ARacketGameMode::HandleScreensaverInput(APlayerController* PC, float DeltaSeconds)
+{
+	PC->bShowMouseCursor = true;
+	PC->CurrentMouseCursor = EMouseCursor::None; // invisible, but we can still read its position
+
+	SaverAge += DeltaSeconds;
+	if (SaverAge < 1.5) // grace period: ignore start-up noise
+	{
+		return false;
+	}
+
+	bool bExit = false;
+	TArray<FKey> Keys;
+	EKeys::GetAllKeys(Keys);
+	for (const FKey& K : Keys)
+	{
+		if (K.IsValid() && !K.IsAnalog() && PC->IsInputKeyDown(K))
+		{
+			bExit = true;
+			break;
+		}
+	}
+
+	float MX = 0.f, MY = 0.f;
+	if (!bExit && PC->GetMousePosition(MX, MY))
+	{
+		const FVector2D Now(MX, MY);
+		if (!bHaveSaverMouse)
+		{
+			SaverMouseStart = Now;
+			bHaveSaverMouse = true;
+		}
+		else if (FVector2D::DistSquared(Now, SaverMouseStart) > 25.0 * 25.0)
+		{
+			bExit = true;
+		}
+	}
+
+	if (bExit)
+	{
+		PC->ConsoleCommand(TEXT("quit"));
+	}
+	return bExit;
 }
 
 void ARacketGameMode::HandleInput(float DeltaSeconds)
@@ -80,6 +171,12 @@ void ARacketGameMode::HandleInput(float DeltaSeconds)
 	if (!PC)
 	{
 		return;
+	}
+	if (bScreensaver)
+	{
+		bSpaceHeld = false;
+		HandleScreensaverInput(PC, DeltaSeconds);
+		return; // none of the game keys apply in screensaver mode
 	}
 	PC->bShowMouseCursor = true;
 
@@ -96,6 +193,12 @@ void ARacketGameMode::HandleInput(float DeltaSeconds)
 	if (PC->WasInputKeyJustPressed(EKeys::Escape))
 	{
 		PC->ConsoleCommand(TEXT("quit"));
+	}
+
+	if (PC->WasInputKeyJustPressed(EKeys::M))
+	{
+		bMicMuted = !bMicMuted;
+		SaveSettings();
 	}
 
 	if (PC->IsInputKeyDown(EKeys::Up))
@@ -126,12 +229,10 @@ void ARacketGameMode::HandleInput(float DeltaSeconds)
 // The mapping itself lives in DriveAudio.h (RacketAudio::MapDrive) so it can be unit-tested.
 double ARacketGameMode::NextDrive(double Dt)
 {
-	double Drive = 0.0;
-
 	if (Mic.IsRunning())
 	{
 		FDriveSample S;
-		if (Mic.PopDrive(S))
+		if (Mic.PopDrive(S)) // always drain the queue, even when muted, so it never backs up
 		{
 			LastSample = S;
 		}
@@ -140,16 +241,15 @@ double ARacketGameMode::NextDrive(double Dt)
 			LastSample.Avg *= 0.98f; // starved: fade out rather than freeze
 			LastSample.Rms *= 0.98f;
 		}
-
-		Drive = RacketAudio::MapDrive(LastSample, static_cast<double>(Sensitivity));
 	}
 
 	if (bSpaceHeld)
 	{
 		// Fake "sound": a pulsing ~9 Hz thump so the game is playable without a microphone.
 		SynthPhase += Dt * 2.0 * 3.14159265358979 * 9.0;
-		Drive += RacketAudio::SynthDrive(SynthPhase);
 	}
 
-	return FMath::Clamp(Drive, -1.0, 1.0);
+	// The mapping itself lives in DriveAudio.h (RacketAudio::ComposeDrive) so it can be unit-tested.
+	const bool bMicActive = Mic.IsRunning() && !bMicMuted;
+	return RacketAudio::ComposeDrive(bMicActive, LastSample, static_cast<double>(Sensitivity), bSpaceHeld, SynthPhase);
 }

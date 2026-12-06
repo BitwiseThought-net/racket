@@ -266,7 +266,9 @@ Epic distributes Unreal Engine only through the Epic Games Launcher (Epic accoun
     $game = Find-PackagedGame
     if (-not $game) { throw "Packaging finished but Racket.exe was not found under $PackagedDir." }
     Write-Step "Built: $game"
+    Build-Screensaver $game
     Write-Host 'Run it with: .\run.ps1'
+    Write-Host 'Use it as your screensaver with: .\install-screensaver.bat'
 }
 
 if (-not $SkipPrereqs) { Install-Prereqs }

@@ -42,6 +42,29 @@ namespace RacketAudio
 	{
 		return 0.35 + 0.65 * std::sin(Phase);
 	}
+
+	/**
+	 * Combines the two drive sources into the final membrane drive in [-1, 1].
+	 * The microphone only counts when it is running and not muted; the SPACE simulator always counts.
+	 */
+	inline double ComposeDrive(bool bMicActive, const FDriveSample& Sample, double Sensitivity,
+		bool bSimulate, double SynthPhase)
+	{
+		double Drive = 0.0;
+		if (bMicActive)
+		{
+			Drive += MapDrive(Sample, Sensitivity);
+		}
+		if (bSimulate)
+		{
+			Drive += SynthDrive(SynthPhase);
+		}
+		if (!std::isfinite(Drive))
+		{
+			return 0.0;
+		}
+		return Drive < -1.0 ? -1.0 : (Drive > 1.0 ? 1.0 : Drive);
+	}
 }
 
 /**

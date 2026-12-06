@@ -4,6 +4,7 @@
 
 .PARAMETER Build   Build first if the game has not been built yet.
 .PARAMETER Smoke   Headless start-up test: launches, initialises, quits (used by CI).
+.PARAMETER Screensaver  Run it exactly as the screensaver would (fullscreen; any key or mouse movement exits).
 .PARAMETER Tests   Build and run the unit tests only.
 .PARAMETER GameArgs  Extra arguments for the game (replaces the default windowed 900x1000), e.g. -fullscreen
 
@@ -15,6 +16,7 @@ param(
     [switch]$Build,
     [switch]$Smoke,
     [switch]$Tests,
+    [switch]$Screensaver,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$GameArgs
 )
 $ErrorActionPreference = 'Stop'
@@ -41,6 +43,14 @@ if ($Smoke) {
     if ($p.ExitCode -ne 0) { throw "Smoke test failed (exit code $($p.ExitCode))." }
     Write-Host 'Smoke test passed.'
     exit 0
+}
+
+if ($Screensaver) {
+    $scr = Find-Screensaver
+    if (-not $scr) { throw 'Racket.scr was not found. Run .\build.ps1 first.' }
+    Write-Step 'Starting the screensaver (move the mouse or press a key to exit)'
+    & $scr /s
+    exit $LASTEXITCODE
 }
 
 if (-not $GameArgs -or $GameArgs.Count -eq 0) { $GameArgs = @('-windowed', '-ResX=900', '-ResY=1000') }

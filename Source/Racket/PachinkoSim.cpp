@@ -51,6 +51,23 @@ static bool CollideSegment(FPachinkoBall& B, const FVector2D& A, const FVector2D
 	return true;
 }
 
+// Distance between two axis-aligned rectangles (0 if they touch or overlap).
+static double RectGap(double AX0, double AY0, double AX1, double AY1, double BX0, double BY0, double BX1, double BY1)
+{
+	const double Dx = FMath::Max(0.0, FMath::Max(AX0 - BX1, BX0 - AX1));
+	const double Dy = FMath::Max(0.0, FMath::Max(AY0 - BY1, BY0 - AY1));
+	return FMath::Sqrt(Dx * Dx + Dy * Dy);
+}
+
+// The cup's outer footprint (walls included) as a rectangle.
+static void CupRect(const FPachinkoCup& C, double& X0, double& Y0, double& X1, double& Y1)
+{
+	X0 = C.Left() - C.Wall * 0.5;
+	X1 = C.Right() + C.Wall * 0.5;
+	Y0 = C.TopY - C.Wall * 0.5;
+	Y1 = C.Bottom() + C.Wall * 0.5;
+}
+
 FPachinkoSim::FPachinkoSim()
 {
 	MemY.Init(0.0, MembraneNodes);
@@ -87,21 +104,25 @@ void FPachinkoSim::Generate(int32 Seed)
 		FPachinkoCup C;
 		C.Width = Widths[k];
 		C.Score = Scores[k];
-		C.Height = Rand(46.0, 72.0);
 		C.Wall = 6.0;
 
-		for (int32 Attempt = 0; Attempt < 500; ++Attempt)
-		{
-			C.CenterX = Rand(26.0 + C.Width * 0.5, FieldW - 26.0 - C.Width * 0.5);
-			C.TopY = Rand(640.0, 975.0 - C.Height);
-			const double CY = C.TopY + C.Height * 0.5;
+		// Lowest allowed cup bottom: clear of the diaphragm even at its highest flex (incl. overshoot).
+		const double MaxBottom = MembraneY - MembraneMaxDisp * 1.2 - 3.0 - MinGap - C.Wall * 0.5;
+		const double SideMargin = MinGap + C.Wall * 0.5;
 
+		for (int32 Attempt = 0; Attempt < 2000; ++Attempt)
+		{
+			C.CenterX = Rand(SideMargin + C.Width * 0.5, FieldW - SideMargin - C.Width * 0.5);
+			C.TopY = Rand(640.0, MaxBottom - C.Depth());
+
+			double AX0, AY0, AX1, AY1;
+			CupRect(C, AX0, AY0, AX1, AY1);
 			bool bOk = true;
 			for (const FPachinkoCup& O : Cups)
 			{
-				const double OY = O.TopY + O.Height * 0.5;
-				if (FMath::Abs(C.CenterX - O.CenterX) < (C.Width + O.Width) * 0.5 + 34.0 &&
-					FMath::Abs(CY - OY) < (C.Height + O.Height) * 0.5 + 50.0)
+				double BX0, BY0, BX1, BY1;
+				CupRect(O, BX0, BY0, BX1, BY1);
+				if (RectGap(AX0, AY0, AX1, AY1, BX0, BY0, BX1, BY1) < MinGap)
 				{
 					bOk = false;
 					break;
@@ -116,19 +137,22 @@ void FPachinkoSim::Generate(int32 Seed)
 	}
 
 	// --- Pins: dart-throwing, denser near the top, sparser near the cups ---
+	// Every pin keeps at least MinGap (surface to surface) from the walls, cups and other pins.
 	const double PinTop = 130.0;
-	const double PinBottom = 960.0;
+	const double PinBottom = MembraneY - MembraneMaxDisp * 1.2 - 3.0 - MinGap - PinRadius; // clear of the diaphragm
+	const double PinSide = MinGap + PinRadius;
 	for (int32 Attempt = 0; Attempt < 8000 && Pins.Num() < 150; ++Attempt)
 	{
-		const FVector2D P(Rand(24.0, FieldW - 24.0), Rand(PinTop, PinBottom));
+		const FVector2D P(Rand(PinSide, FieldW - PinSide), Rand(PinTop, PinBottom));
 		const double T = (P.Y - PinTop) / (PinBottom - PinTop);
-		const double Spacing = FMath::Lerp(54.0, 100.0, T);
+		const double Spacing = FMath::Max(FMath::Lerp(54.0, 100.0, T), 2.0 * PinRadius + MinGap);
 
 		bool bOk = true;
 		for (const FPachinkoCup& C : Cups)
 		{
-			if (P.X > C.Left() - 40.0 && P.X < C.Right() + 40.0 &&
-				P.Y > C.TopY - 40.0 && P.Y < C.Bottom() + 30.0)
+			double X0, Y0, X1, Y1;
+			CupRect(C, X0, Y0, X1, Y1);
+			if (RectGap(P.X, P.Y, P.X, P.Y, X0, Y0, X1, Y1) < PinRadius + MinGap)
 			{
 				bOk = false;
 				break;
@@ -198,6 +222,25 @@ void FPachinkoSim::Step(double Dt, double Drive)
 		StepBall(B, Dt);
 	}
 	CollideBalls();
+
+	// Caught balls vanish after CaughtLifetime; each one is immediately replaced by a new ball at the top.
+	int32 Replacements = 0;
+	for (int32 i = Balls.Num() - 1; i >= 0; --i)
+	{
+		if (Balls[i].bScored)
+		{
+			Balls[i].ScoredAge += Dt;
+			if (Balls[i].ScoredAge >= CaughtLifetime)
+			{
+				Balls.RemoveAt(i);
+				++Replacements;
+			}
+		}
+	}
+	for (int32 i = 0; i < Replacements; ++i)
+	{
+		SpawnBallAtTop();
+	}
 
 	for (FPachinkoPin& P : Pins) { P.Flash = FMath::Max(0.0, P.Flash - Dt * 3.0); }
 	for (FPachinkoCup& C : Cups) { C.Flash = FMath::Max(0.0, C.Flash - Dt * 1.5); }
@@ -295,7 +338,7 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 		}
 	}
 
-	// Cups: two walls + bottom, each a thick static segment.
+	// Cups: a semicircular bowl, collided as a polyline of thick segments (rounded ends give rounded rims).
 	for (const FPachinkoCup& C : Cups)
 	{
 		if (B.Pos.X < C.Left() - 40.0 || B.Pos.X > C.Right() + 40.0 ||
@@ -304,15 +347,19 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 			continue;
 		}
 		const double HT = C.Wall * 0.5;
-		const FVector2D TL(C.Left(), C.TopY), BL(C.Left(), C.Bottom());
-		const FVector2D TR(C.Right(), C.TopY), BR(C.Right(), C.Bottom());
 		const FVector2D Zero = FVector2D::ZeroVector;
-		CollideSegment(B, TL, BL, HT, CupRestitution, Zero, Zero);
-		CollideSegment(B, TR, BR, HT, CupRestitution, Zero, Zero);
-		CollideSegment(B, BL, BR, HT, CupRestitution, Zero, Zero);
+		FVector2D Prev = C.ArcPoint(0);
+		for (int32 i = 1; i <= FPachinkoCup::ArcSegments; ++i)
+		{
+			const FVector2D Next = C.ArcPoint(i);
+			CollideSegment(B, Prev, Next, HT, CupRestitution, Zero, Zero);
+			Prev = Next;
+		}
 	}
 
 	// Diaphragm: polyline whose nodes move. Surface velocity is passed through.
+	// A caught (scored) ball never touches it: sound only ever acts through direct contact.
+	if (!B.bScored)
 	{
 		const double Dx = FieldW / (MembraneNodes - 1);
 		const int32 I0 = FMath::Clamp(static_cast<int32>((B.Pos.X - B.Radius - 10.0) / Dx), 0, MembraneNodes - 2);
@@ -337,18 +384,30 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 		}
 	}
 
-	// Cup scoring: ball centre sinks below the rim between the walls.
-	bool bInsideAny = false;
-	for (int32 ci = 0; ci < Cups.Num(); ++ci)
+	// A caught ball that has bounced out of its bowl still must not fall out of the field: it rests on an
+	// invisible floor just above the diaphragm's highest possible flex (so it is never touched by it).
+	if (B.bScored)
 	{
-		FPachinkoCup& C = Cups[ci];
-		const bool bInside =
-			B.Pos.X > C.Left() + C.Wall * 0.5 && B.Pos.X < C.Right() - C.Wall * 0.5 &&
-			B.Pos.Y > C.TopY + 6.0 && B.Pos.Y < C.Bottom();
-		if (bInside)
+		const double Floor = MembraneY - MembraneMaxDisp * 1.2 - 3.0 - B.Radius;
+		if (B.Pos.Y > Floor)
 		{
-			bInsideAny = true;
-			if (B.LastCup != ci)
+			B.Pos.Y = Floor;
+			if (B.Vel.Y > 0.0) { B.Vel.Y = 0.0; }
+		}
+	}
+
+	// Cup scoring: ball centre sinks below the rim between the walls. Each ball scores at most once.
+	if (!B.bScored)
+	{
+		for (int32 ci = 0; ci < Cups.Num(); ++ci)
+		{
+			FPachinkoCup& C = Cups[ci];
+			// Centre inside the bowl's inner surface and sunk below the rim line.
+			const double InnerR = C.Radius() - C.Wall * 0.5;
+			const bool bInside =
+				B.Pos.Y > C.TopY + 6.0 &&
+				FVector2D::DistSquared(B.Pos, FVector2D(C.CenterX, C.TopY)) < InnerR * InnerR;
+			if (bInside)
 			{
 				Score += C.Score;
 				C.Flash = 1.0;
@@ -356,32 +415,23 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 				Pop.Pos = FVector2D(C.CenterX, C.TopY - 10.0);
 				Pop.Score = C.Score;
 				Popups.Add(Pop);
-				B.LastCup = ci;
-				B.LastCupTime = Time;
+				B.bScored = true;
+				B.ScoredAge = 0.0;
+				B.StillTime = 0.0;
+				break;
 			}
 		}
 	}
-	if (!bInsideAny && Time - B.LastCupTime > 0.4)
-	{
-		B.LastCup = INDEX_NONE;
-	}
 
 	// Stuck handling: a ball that stops anywhere except on the diaphragm gets popped loose.
-	// (On the diaphragm it simply waits for you to make some noise.)
-	if (B.Vel.SizeSquared() < 15.0 * 15.0 && !B.bOnMembrane)
+	// (On the diaphragm it simply waits for you to make some noise; a caught ball is about to vanish.)
+	if (B.Vel.SizeSquared() < 15.0 * 15.0 && !B.bOnMembrane && !B.bScored)
 	{
 		B.StillTime += Dt;
 		if (B.StillTime > 2.5)
 		{
 			B.StillTime = 0.0;
-			if (bInsideAny)
-			{
-				B.Vel = FVector2D(Rand(-120.0, 120.0), -650.0); // cup spits the ball back out
-			}
-			else
-			{
-				B.Vel = FVector2D(Rand(-200.0, 200.0), -250.0);
-			}
+			B.Vel = FVector2D(Rand(-200.0, 200.0), -250.0);
 		}
 	}
 	else
@@ -398,6 +448,10 @@ void FPachinkoSim::CollideBalls()
 		{
 			FPachinkoBall& A = Balls[i];
 			FPachinkoBall& B = Balls[j];
+			if (A.bScored || B.bScored)
+			{
+				continue; // caught balls are inert: nothing can pass the diaphragm's push on to them
+			}
 			const FVector2D D = B.Pos - A.Pos;
 			const double R = A.Radius + B.Radius;
 			const double Dist2 = D.SizeSquared();

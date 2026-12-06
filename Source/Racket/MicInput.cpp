@@ -27,8 +27,8 @@ bool FMicInput::Start(FString& OutStatus)
 	Capture = MakeUnique<Audio::FAudioCapture>();
 
 	Audio::FAudioCaptureDeviceParams Params; // default device
-	// We read the buffer as 32-bit float below, so ask for exactly that.
-	Params.PCMAudioEncoding = Audio::EPCMAudioEncoding::PCM_FLOAT;
+	// The capture callback delivers 32-bit float samples by default in every supported engine version,
+	// so no encoding needs to be requested (the setting's name changed between releases).
 
 	const bool bOpened = Capture->OpenAudioCaptureStream(
 		Params,

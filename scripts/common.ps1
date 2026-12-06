@@ -45,3 +45,28 @@ function Find-PackagedGame {
     }
     return $null
 }
+
+# Returns the screensaver launcher (Racket.scr) next to the packaged game, or $null.
+function Find-Screensaver {
+    $game = Find-PackagedGame
+    if (-not $game) { return $null }
+    $scr = Join-Path (Split-Path -Parent $game) "$ProjectName.scr"
+    if (Test-Path $scr) { return $scr }
+    return $null
+}
+
+# Compiles the tiny screensaver launcher (Racket.scr) next to the packaged game. Uses the C# compiler that
+# ships with every Windows (.NET Framework 4), so nothing extra needs installing.
+function Build-Screensaver([string]$Game) {
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+    if (-not (Test-Path $csc)) {
+        Write-Warning 'The .NET Framework C# compiler was not found, so Racket.scr (the screensaver) was not built.'
+        return
+    }
+    $src = Join-Path $Root 'screensaver\windows\RacketScr.cs'
+    $out = Join-Path (Split-Path -Parent $Game) "$ProjectName.scr"
+    & $csc /nologo /target:winexe /optimize+ /platform:anycpu "/out:$out" $src
+    if ($LASTEXITCODE -ne 0) { throw 'Compiling the screensaver launcher failed.' }
+    Write-Step "Screensaver built: $out"
+}

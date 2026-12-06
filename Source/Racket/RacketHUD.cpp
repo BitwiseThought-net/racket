@@ -52,21 +52,24 @@ void ARacketHUD::DrawHUD()
 	Canvas->K2_DrawLine(S(FVector2D(FieldW, 0)), S(FVector2D(FieldW, FieldH)), FrameT, Frame);
 	Canvas->K2_DrawLine(S(FVector2D(0, FieldH)), S(FVector2D(FieldW, FieldH)), FrameT, Frame);
 
-	// Cups (U shapes) with score labels
+	// Cups (semicircular bowls) with score labels
 	for (const FPachinkoCup& C : Sim.Cups)
 	{
 		const FLinearColor Base(0.95f, 0.62f, 0.2f, 1.f);
 		const FLinearColor Col = FMath::Lerp(Base, FLinearColor::White, static_cast<float>(C.Flash));
 		const float T = static_cast<float>(C.Wall * Scale);
-		const double H = C.Wall * 0.5;
-		Canvas->K2_DrawLine(S(FVector2D(C.Left(), C.TopY)), S(FVector2D(C.Left(), C.Bottom() + H)), T, Col);
-		Canvas->K2_DrawLine(S(FVector2D(C.Right(), C.TopY)), S(FVector2D(C.Right(), C.Bottom() + H)), T, Col);
-		Canvas->K2_DrawLine(S(FVector2D(C.Left() - H, C.Bottom())), S(FVector2D(C.Right() + H, C.Bottom())), T, Col);
+		FVector2D Prev = C.ArcPoint(0);
+		for (int32 i = 1; i <= FPachinkoCup::ArcSegments; ++i)
+		{
+			const FVector2D Next = C.ArcPoint(i);
+			Canvas->K2_DrawLine(S(Prev), S(Next), T, Col);
+			Prev = Next;
+		}
 
 		const FString Txt = FString::FromInt(C.Score);
 		float TW = 0.f, TH = 0.f;
 		Canvas->TextSize(GEngine->GetMediumFont(), Txt, TW, TH, TextScale, TextScale);
-		const FVector2D LabelPos = S(FVector2D(C.CenterX, C.Bottom() - C.Height * 0.5));
+		const FVector2D LabelPos = S(FVector2D(C.CenterX, C.TopY + C.Depth() * 0.5));
 		Label(Txt, static_cast<float>(LabelPos.X) - TW * 0.5f, static_cast<float>(LabelPos.Y) - TH * 0.5f,
 			FLinearColor(1.f, 0.85f, 0.55f, 0.55f + 0.45f * static_cast<float>(C.Flash)), TextScale);
 	}
@@ -101,7 +104,11 @@ void ARacketHUD::DrawHUD()
 	for (const FPachinkoBall& B : Sim.Balls)
 	{
 		const float R = static_cast<float>(B.Radius * Scale);
-		Canvas->K2_DrawPolygon(nullptr, S(B.Pos), FVector2D(R, R), 28, FLinearColor(0.95f, 0.97f, 1.f, 1.f));
+		// A caught ball fades out over its last third before it vanishes.
+		const float Fade = B.bScored
+			? static_cast<float>(FMath::Clamp((CaughtLifetime - B.ScoredAge) / (CaughtLifetime * 0.35), 0.0, 1.0))
+			: 1.f;
+		Canvas->K2_DrawPolygon(nullptr, S(B.Pos), FVector2D(R, R), 28, FLinearColor(0.95f, 0.97f, 1.f, Fade));
 	}
 
 	// Score popups
@@ -120,7 +127,13 @@ void ARacketHUD::DrawHUD()
 	Label(TEXT("RACKET"), X, Y, FLinearColor(0.7f, 0.85f, 1.f, 1.f), TextScale * 1.2f); Y += Line * 1.8f;
 	Label(FString::Printf(TEXT("SCORE  %d"), Sim.Score), X, Y, FLinearColor(1.f, 0.9f, 0.4f, 1.f), TextScale * 1.5f); Y += Line * 2.2f;
 
-	if (GM->IsMicRunning())
+	if (GM->IsMicMuted())
+	{
+		Label(TEXT("Mic: MUTED"), X, Y, FLinearColor(1.f, 0.8f, 0.35f, 1.f), TextScale);
+		Y += Line;
+		Label(TEXT("Hold SPACE for sound  (M: unmute)"), X, Y, FLinearColor(1.f, 0.85f, 0.6f, 1.f), TextScale * 0.9f);
+	}
+	else if (GM->IsMicRunning())
 	{
 		Label(FString::Printf(TEXT("Mic: ON  (%d Hz)"), GM->GetMic().GetSampleRate()), X, Y, FLinearColor(0.5f, 1.f, 0.6f, 1.f), TextScale);
 	}
@@ -141,9 +154,15 @@ void ARacketHUD::DrawHUD()
 	Label(FString::Printf(TEXT("Sensitivity x%.1f"), GM->GetSensitivity()), X, Y, FLinearColor(0.75f, 0.78f, 0.85f, 1.f), TextScale * 0.9f);
 	Y += Line * 2.0f;
 
+	if (GM->IsScreensaver())
+	{
+		return; // screensaver: score and mic only, no key help
+	}
+
 	const FLinearColor Dim(0.6f, 0.63f, 0.7f, 1.f);
 	const float Small = TextScale * 0.85f;
 	Label(TEXT("SPACE   simulate sound"), X, Y, Dim, Small); Y += Line;
+	Label(TEXT("M       mute / unmute mic"), X, Y, Dim, Small); Y += Line;
 	Label(TEXT("UP/DOWN sensitivity"), X, Y, Dim, Small); Y += Line;
 	Label(TEXT("N / B   add ball"), X, Y, Dim, Small); Y += Line;
 	Label(TEXT("CLICK   drop ball"), X, Y, Dim, Small); Y += Line;
