@@ -265,6 +265,9 @@ Epic distributes Unreal Engine only through the Epic Games Launcher (Epic accoun
 
     $game = Find-PackagedGame
     if (-not $game) { throw "Packaging finished but Racket.exe was not found under $PackagedDir." }
+    # Ship the settings file next to the game (never overwrite one the user has already edited).
+    $cfg = Join-Path (Split-Path -Parent $game) 'config.json'
+    if (-not (Test-Path $cfg)) { Copy-Item (Join-Path $Root 'config.json') $cfg }
     Write-Step "Built: $game"
     Build-Screensaver $game
     Write-Host 'Run it with: .\run.ps1'

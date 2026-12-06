@@ -7,6 +7,12 @@
 #include "Misc/Parse.h"
 #include "Misc/ConfigCacheIni.h"
 #include "GameFramework/PlayerInput.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Misc/DateTime.h"
+#include "Containers/StringConv.h"
 #include <cmath>
 
 namespace
@@ -16,6 +22,19 @@ namespace
 	// One audio drive sample is consumed per physics step, so the rates must match.
 	static_assert(RacketAudio::DriveRate == static_cast<int32>(RacketConfig::StepRate),
 		"Audio drive rate must equal the physics step rate");
+
+	std::string ToStd(const FString& In)
+	{
+		FTCHARToUTF8 Conv(*In);
+		return std::string(Conv.Get(), static_cast<size_t>(Conv.Length()));
+	}
+
+	FString ToFString(const std::string& In)
+	{
+		return FString(UTF8_TO_TCHAR(In.c_str()));
+	}
+
+	const TCHAR* PrefSection = TEXT("/Script/Racket.RacketSettings");
 }
 
 ARacketGameMode::ARacketGameMode()
@@ -31,9 +50,27 @@ void ARacketGameMode::BeginPlay()
 	Super::BeginPlay();
 
 	bScreensaver = FParse::Param(FCommandLine::Get(), TEXT("screensaver"));
-	LoadSettings();
+	LoadConfig();
 
-	Sim.Generate(static_cast<int32>(FPlatformTime::Cycles()));
+	// Start from config.json; what the player last chose in-game (sensitivity, mute, mode) overrides it.
+	Sensitivity = static_cast<float>(Settings.Sensitivity);
+	bMicMuted = Settings.MicMuted;
+	bChallenge = Settings.Mode == "challenge";
+	if (bScreensaver)
+	{
+		// The screensaver runs hands-free: it may bump a stuck ball, and picks its own game mode.
+		Settings.AutoBump = Settings.ScreensaverAutoBump;
+		bChallenge = Settings.ScreensaverMode == "random" ? FMath::RandBool() : Settings.ScreensaverMode == "challenge";
+	}
+	else
+	{
+		LoadSavedPreferences();
+	}
+
+	Sim.ApplySettings(Settings);
+	Scores.SetMaxEntries(Settings.MaxScoreEntries);
+	LoadScores();
+	BeginRun();
 
 	FString Status;
 	if (Mic.Start(Status))
@@ -50,12 +87,13 @@ void ARacketGameMode::BeginPlay()
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
 	{
 		PC->bShowMouseCursor = true;
+		ApplyDisplaySettings(PC);
 	}
 }
 
 void ARacketGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	SaveSettings();
+	SavePreferences();
 	Mic.Stop();
 	Super::EndPlay(EndPlayReason);
 }
@@ -80,43 +118,271 @@ void ARacketGameMode::Tick(float DeltaSeconds)
 	// Smoothed meter for the HUD.
 	const float Peak = bMicMuted ? 0.f : FMath::Clamp(Mic.GetPeakLevel() * Sensitivity, 0.f, 1.f);
 	MeterLevel = FMath::Max(Peak, MeterLevel - DeltaSeconds * 1.5f);
+
+	ToastTimer = FMath::Max(0.0, ToastTimer - DeltaSeconds);
+
+	switch (Phase)
+	{
+	case ERacketPhase::Playing:
+		if (bChallenge)
+		{
+			switch (Challenge.Tick(Steps * StepDt, Sim.Score))
+			{
+			case FChallengeState::EEvent::LevelCleared:
+				Toast(FString::Printf(TEXT("LEVEL %d  -  GOAL %d"), Challenge.Level, Challenge.Target));
+				break;
+			case FChallengeState::EEvent::TimeUp:
+				EndRun(EAfter::ShowResults);
+				break;
+			default:
+				break;
+			}
+		}
+		break;
+
+	case ERacketPhase::EnteringInitials:
+		InitialsTimer -= DeltaSeconds;
+		if (InitialsTimer <= 0.0)
+		{
+			ConfirmInitials(); // too slow: whatever was typed (usually nothing) is saved
+		}
+		break;
+
+	case ERacketPhase::Results:
+		if (bScreensaver)
+		{
+			ResultsTimer -= DeltaSeconds;
+			if (ResultsTimer <= 0.0)
+			{
+				bChallenge = Settings.ScreensaverMode == "random" ? FMath::RandBool() : Settings.ScreensaverMode == "challenge";
+				BeginRun();
+			}
+		}
+		break;
+	}
 }
 
-namespace
+// ---- config.json, saved preferences, high-score file --------------------------------------------------
+
+FString ARacketGameMode::FindConfigPath() const
 {
-	const TCHAR* SettingsSection = TEXT("/Script/Racket.RacketSettings");
+	FString Explicit;
+	if (FParse::Value(FCommandLine::Get(), TEXT("RacketConfig="), Explicit) && !Explicit.IsEmpty())
+	{
+		return FPaths::ConvertRelativePathToFull(Explicit);
+	}
+
+	// Next to the game: the packaged layout is <root>/Racket/Binaries/<platform>/, with config.json in <root>.
+	const FString Base = FPlatformProcess::BaseDir();
+	const FString Candidates[] =
+	{
+		FPaths::Combine(Base, TEXT("config.json")),
+		FPaths::Combine(Base, TEXT("../../../config.json")),
+		FPaths::Combine(FPaths::ProjectDir(), TEXT("config.json")),
+		FPaths::Combine(FPaths::ProjectDir(), TEXT("../config.json")),
+	};
+	for (const FString& C : Candidates)
+	{
+		FString Full = FPaths::ConvertRelativePathToFull(C);
+		FPaths::CollapseRelativeDirectories(Full);
+		if (IFileManager::Get().FileExists(*Full))
+		{
+			return Full;
+		}
+	}
+	return FString();
 }
 
-// Settings (sensitivity, mic mute) persist in Saved/Config/<platform>/GameUserSettings.ini, so the windowed game
-// (which is also the screensaver's configuration mode) and the screensaver share them.
-void ARacketGameMode::LoadSettings()
+void ARacketGameMode::LoadConfig()
+{
+	ConfigPath = FindConfigPath();
+	if (ConfigPath.IsEmpty())
+	{
+		UE_LOG(LogTemp, Log, TEXT("Racket: no config.json found, using the built-in defaults."));
+		return;
+	}
+
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *ConfigPath))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Racket: could not read %s, using the built-in defaults."), *ConfigPath);
+		return;
+	}
+
+	std::string Warnings, Error;
+	FRacketSettings Loaded = Settings;
+	if (!ParseRacketSettings(ToStd(Text), Loaded, Warnings, Error))
+	{
+		UE_LOG(LogTemp, Error, TEXT("Racket: %s is not valid JSON (%s); using the built-in defaults."), *ConfigPath, *ToFString(Error));
+		return;
+	}
+	Settings = Loaded;
+	UE_LOG(LogTemp, Log, TEXT("Racket: loaded settings from %s"), *ConfigPath);
+	if (!Warnings.empty())
+	{
+		TArray<FString> Lines;
+		ToFString(Warnings).ParseIntoArrayLines(Lines);
+		for (const FString& L : Lines)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Racket config: %s"), *L);
+		}
+	}
+}
+
+void ARacketGameMode::ApplyDisplaySettings(APlayerController* PC)
+{
+	// The screensaver is always fullscreen at the desktop size; the launcher passes that on the command line.
+	if (!bScreensaver)
+	{
+		PC->ConsoleCommand(FString::Printf(TEXT("r.SetRes %dx%d%s"), Settings.Width, Settings.Height,
+			Settings.Fullscreen ? TEXT("f") : TEXT("w")));
+	}
+	PC->ConsoleCommand(FString::Printf(TEXT("r.VSync %d"), Settings.VSync ? 1 : 0));
+	PC->ConsoleCommand(FString::Printf(TEXT("t.MaxFPS %d"), Settings.MaxFps));
+}
+
+// What the player last chose with the keys (sensitivity, mic mute, mode) is remembered in
+// Saved/Config/<platform>/GameUserSettings.ini and overrides config.json's starting values.
+void ARacketGameMode::LoadSavedPreferences()
 {
 	if (!GConfig)
 	{
 		return;
 	}
 	float S = Sensitivity;
-	if (GConfig->GetFloat(SettingsSection, TEXT("Sensitivity"), S, GGameUserSettingsIni) && std::isfinite(S))
+	if (GConfig->GetFloat(PrefSection, TEXT("Sensitivity"), S, GGameUserSettingsIni) && std::isfinite(S))
 	{
 		Sensitivity = FMath::Clamp(S, 1.f, 200.f);
 	}
 	bool bMuted = bMicMuted;
-	if (GConfig->GetBool(SettingsSection, TEXT("MicMuted"), bMuted, GGameUserSettingsIni))
+	if (GConfig->GetBool(PrefSection, TEXT("MicMuted"), bMuted, GGameUserSettingsIni))
 	{
 		bMicMuted = bMuted;
 	}
+	FString Mode;
+	if (GConfig->GetString(PrefSection, TEXT("Mode"), Mode, GGameUserSettingsIni))
+	{
+		bChallenge = Mode.Equals(TEXT("challenge"), ESearchCase::IgnoreCase);
+	}
 }
 
-void ARacketGameMode::SaveSettings() const
+void ARacketGameMode::SavePreferences() const
 {
 	// The screensaver only reads the settings; it never changes them.
 	if (!GConfig || bScreensaver)
 	{
 		return;
 	}
-	GConfig->SetFloat(SettingsSection, TEXT("Sensitivity"), Sensitivity, GGameUserSettingsIni);
-	GConfig->SetBool(SettingsSection, TEXT("MicMuted"), bMicMuted, GGameUserSettingsIni);
+	GConfig->SetFloat(PrefSection, TEXT("Sensitivity"), Sensitivity, GGameUserSettingsIni);
+	GConfig->SetBool(PrefSection, TEXT("MicMuted"), bMicMuted, GGameUserSettingsIni);
+	GConfig->SetString(PrefSection, TEXT("Mode"), bChallenge ? TEXT("challenge") : TEXT("infinite"), GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
+}
+
+static FString ScoresFilePath()
+{
+	return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Racket"), TEXT("TopScores.json"));
+}
+
+void ARacketGameMode::LoadScores()
+{
+	FString Text;
+	if (FFileHelper::LoadFileToString(Text, *ScoresFilePath()))
+	{
+		if (!Scores.FromJson(ToStd(Text)))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Racket: %s is not a valid score file; starting an empty table."), *ScoresFilePath());
+		}
+	}
+}
+
+void ARacketGameMode::SaveScores() const
+{
+	const FString Path = ScoresFilePath();
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+	if (!FFileHelper::SaveStringToFile(ToFString(Scores.ToJson()), *Path))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Racket: could not save %s"), *Path);
+	}
+}
+
+// ---- runs, game modes, high scores ---------------------------------------------------------------------
+
+void ARacketGameMode::BeginRun()
+{
+	Sim.Generate(static_cast<int32>(FPlatformTime::Cycles()));
+	if (bChallenge)
+	{
+		Challenge.Start(Settings);
+	}
+	Phase = ERacketPhase::Playing;
+	FinalScore = 0;
+	HighlightRank = -1;
+	bShowScores = false;
+	ToastTimer = 0.0;
+	Accumulator = 0.0;
+}
+
+void ARacketGameMode::Toast(const FString& Text)
+{
+	ToastText = Text;
+	ToastTimer = 3.0;
+}
+
+// A run is ending (time up, or the player restarted / switched mode / quit). If the score makes the table the
+// player types initials first; otherwise the follow-up happens straight away.
+void ARacketGameMode::EndRun(EAfter After)
+{
+	FinalScore = Sim.Score;
+	PendingAfter = After;
+	if (!bScreensaver && Scores.Qualifies(FinalScore))
+	{
+		Phase = ERacketPhase::EnteringInitials;
+		Initials.Empty();
+		InitialsTimer = Settings.InitialsSeconds;
+		HighlightRank = -1;
+		return;
+	}
+	DoAfter(After);
+}
+
+void ARacketGameMode::ConfirmInitials()
+{
+	FScoreEntry E;
+	E.Initials = ToStd(Initials);
+	E.Score = FinalScore;
+	E.Mode = bChallenge ? "challenge" : "infinite";
+	E.Stamp = ToStd(FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M")));
+	HighlightRank = Scores.Insert(E);
+	SaveScores();
+	Initials.Empty();
+	DoAfter(PendingAfter);
+}
+
+void ARacketGameMode::DoAfter(EAfter After)
+{
+	switch (After)
+	{
+	case EAfter::Restart:
+		BeginRun();
+		break;
+	case EAfter::Quit:
+		if (APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
+		{
+			PC->ConsoleCommand(TEXT("quit"));
+		}
+		Phase = ERacketPhase::Playing;
+		break;
+	case EAfter::ToggleMode:
+		bChallenge = !bChallenge;
+		SavePreferences();
+		BeginRun();
+		break;
+	case EAfter::ShowResults:
+		Phase = ERacketPhase::Results;
+		ResultsTimer = Settings.ScreensaverResultSeconds;
+		break;
+	}
 }
 
 // Screensaver behaviour: any key, mouse button or real mouse movement ends it. Returns true if it quit.
@@ -165,6 +431,35 @@ bool ARacketGameMode::HandleScreensaverInput(APlayerController* PC, float DeltaS
 	return bExit;
 }
 
+// Typing initials: letters and digits (up to 3), Backspace deletes, Enter or Esc confirms.
+void ARacketGameMode::HandleInitialsInput(APlayerController* PC)
+{
+	for (TCHAR C = TEXT('A'); C <= TEXT('Z'); ++C)
+	{
+		if (Initials.Len() < 3 && PC->WasInputKeyJustPressed(FKey(FName(*FString::Chr(C)))))
+		{
+			Initials.AppendChar(C);
+		}
+	}
+	static const TCHAR* Digits[] = { TEXT("Zero"), TEXT("One"), TEXT("Two"), TEXT("Three"), TEXT("Four"),
+		TEXT("Five"), TEXT("Six"), TEXT("Seven"), TEXT("Eight"), TEXT("Nine") };
+	for (int32 d = 0; d < 10; ++d)
+	{
+		if (Initials.Len() < 3 && PC->WasInputKeyJustPressed(FKey(FName(Digits[d]))))
+		{
+			Initials.AppendChar(static_cast<TCHAR>(TEXT('0') + d));
+		}
+	}
+	if (Initials.Len() > 0 && PC->WasInputKeyJustPressed(EKeys::BackSpace))
+	{
+		Initials.LeftChopInline(1);
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::Enter) || PC->WasInputKeyJustPressed(EKeys::Escape))
+	{
+		ConfirmInitials();
+	}
+}
+
 void ARacketGameMode::HandleInput(float DeltaSeconds)
 {
 	APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
@@ -182,23 +477,62 @@ void ARacketGameMode::HandleInput(float DeltaSeconds)
 
 	bSpaceHeld = PC->IsInputKeyDown(EKeys::SpaceBar);
 
+	if (Phase == ERacketPhase::EnteringInitials)
+	{
+		HandleInitialsInput(PC);
+		return;
+	}
+	if (Phase == ERacketPhase::Results)
+	{
+		if (PC->WasInputKeyJustPressed(EKeys::R) || PC->WasInputKeyJustPressed(EKeys::Enter))
+		{
+			BeginRun();
+		}
+		else if (PC->WasInputKeyJustPressed(EKeys::Escape))
+		{
+			PC->ConsoleCommand(TEXT("quit"));
+		}
+		return;
+	}
+
+	// ---- playing ----
 	if (PC->WasInputKeyJustPressed(EKeys::R))
 	{
-		Sim.Generate(static_cast<int32>(FPlatformTime::Cycles()));
+		EndRun(EAfter::Restart);
+		return;
 	}
-	if (PC->WasInputKeyJustPressed(EKeys::N) || PC->WasInputKeyJustPressed(EKeys::B))
+	if (PC->WasInputKeyJustPressed(EKeys::G))
 	{
-		Sim.SpawnBallAtTop();
+		EndRun(EAfter::ToggleMode);
+		return;
 	}
 	if (PC->WasInputKeyJustPressed(EKeys::Escape))
 	{
-		PC->ConsoleCommand(TEXT("quit"));
+		EndRun(EAfter::Quit);
+		return;
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::T))
+	{
+		bShowScores = !bShowScores;
+	}
+
+	// + adds a ball (up to maxBalls), - removes one (down to minBalls).
+	if (PC->WasInputKeyJustPressed(EKeys::Equals) || PC->WasInputKeyJustPressed(EKeys::Add))
+	{
+		if (Sim.Balls.Num() < Settings.MaxBalls)
+		{
+			Sim.SpawnBallAtTop();
+		}
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::Hyphen) || PC->WasInputKeyJustPressed(EKeys::Subtract))
+	{
+		Sim.RemoveBall();
 	}
 
 	if (PC->WasInputKeyJustPressed(EKeys::M))
 	{
 		bMicMuted = !bMicMuted;
-		SaveSettings();
+		SavePreferences();
 	}
 
 	if (PC->IsInputKeyDown(EKeys::Up))
@@ -251,5 +585,5 @@ double ARacketGameMode::NextDrive(double Dt)
 
 	// The mapping itself lives in DriveAudio.h (RacketAudio::ComposeDrive) so it can be unit-tested.
 	const bool bMicActive = Mic.IsRunning() && !bMicMuted;
-	return RacketAudio::ComposeDrive(bMicActive, LastSample, static_cast<double>(Sensitivity), bSpaceHeld, SynthPhase);
+	return RacketAudio::ComposeDrive(bMicActive, LastSample, static_cast<double>(Sensitivity), bSpaceHeld, SynthPhase, Settings.NoiseGate);
 }

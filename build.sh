@@ -148,6 +148,8 @@ build_game() {
     -build -cook -stage -pak -archive -archivedirectory="$PACKAGED_DIR"
 
   game="$(find_packaged_game)" || die "Packaging finished but no $PROJECT_NAME.sh was found under $PACKAGED_DIR."
+  # Ship the settings file next to the game (never overwrite one the user has already edited).
+  [ -f "$(dirname "$game")/config.json" ] || cp "$ROOT/config.json" "$(dirname "$game")/config.json"
   log "Built: $game"
   echo "Run it with: ./run.sh"
 }

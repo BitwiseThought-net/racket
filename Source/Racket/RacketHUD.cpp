@@ -8,6 +8,20 @@
 
 using namespace RacketConfig;
 
+namespace
+{
+	FLinearColor Col(const FRgb8& C, float A = 1.f)
+	{
+		return FLinearColor(C.R / 255.f, C.G / 255.f, C.B / 255.f, A);
+	}
+
+	FString MinSec(double Seconds)
+	{
+		const int32 T = FMath::Max(0, static_cast<int32>(FMath::CeilToDouble(Seconds)));
+		return FString::Printf(TEXT("%d:%02d"), T / 60, T % 60);
+	}
+}
+
 void ARacketHUD::FillRect(const FVector2D& Pos, const FVector2D& Size, const FLinearColor& Color)
 {
 	FCanvasTileItem Tile(Pos, GWhiteTexture, Size, Color);
@@ -21,6 +35,18 @@ void ARacketHUD::Label(const FString& Text, float X, float Y, const FLinearColor
 	Canvas->DrawText(GEngine->GetMediumFont(), Text, X, Y, Scale, Scale);
 }
 
+float ARacketHUD::TextWidth(const FString& Text, float Scale)
+{
+	float W = 0.f, H = 0.f;
+	Canvas->TextSize(GEngine->GetMediumFont(), Text, W, H, Scale, Scale);
+	return W;
+}
+
+void ARacketHUD::LabelCentered(const FString& Text, float CenterX, float Y, const FLinearColor& Color, float Scale)
+{
+	Label(Text, CenterX - TextWidth(Text, Scale) * 0.5f, Y, Color, Scale);
+}
+
 void ARacketHUD::DrawHUD()
 {
 	Super::DrawHUD();
@@ -31,6 +57,7 @@ void ARacketHUD::DrawHUD()
 		return;
 	}
 	const FRacketSim& Sim = GM->GetSim();
+	const FRacketSettings& St = GM->GetSettings();
 
 	// Fit the field into the window, centred, with a small margin.
 	const double ScreenW = Canvas->SizeX;
@@ -41,11 +68,12 @@ void ARacketHUD::DrawHUD()
 
 	auto S = [&](const FVector2D& P) { return Off + P * Scale; };
 	const float TextScale = static_cast<float>(FMath::Clamp(Scale * 1.15, 0.8, 1.6));
+	const float FlashOn = St.FlashEffects ? 1.f : 0.f;
 
 	// Background + playfield
-	FillRect(FVector2D::ZeroVector, FVector2D(ScreenW, ScreenH), FLinearColor(0.015f, 0.016f, 0.02f, 1.f));
-	FillRect(S(FVector2D::ZeroVector), FVector2D(FieldW, FieldH) * Scale, FLinearColor(0.045f, 0.05f, 0.065f, 1.f));
-	const FLinearColor Frame(0.35f, 0.38f, 0.45f, 1.f);
+	FillRect(FVector2D::ZeroVector, FVector2D(ScreenW, ScreenH), Col(St.Background));
+	FillRect(S(FVector2D::ZeroVector), FVector2D(FieldW, FieldH) * Scale, Col(St.Playfield));
+	const FLinearColor Frame = Col(St.Frame);
 	const float FrameT = static_cast<float>(3.0 * Scale);
 	Canvas->K2_DrawLine(S(FVector2D(0, 0)), S(FVector2D(FieldW, 0)), FrameT, Frame);
 	Canvas->K2_DrawLine(S(FVector2D(0, 0)), S(FVector2D(0, FieldH)), FrameT, Frame);
@@ -55,14 +83,13 @@ void ARacketHUD::DrawHUD()
 	// Cups (semicircular bowls) with score labels
 	for (const FRacketCup& C : Sim.Cups)
 	{
-		const FLinearColor Base(0.95f, 0.62f, 0.2f, 1.f);
-		const FLinearColor Col = FMath::Lerp(Base, FLinearColor::White, static_cast<float>(C.Flash));
+		const FLinearColor ColCup = FMath::Lerp(Col(St.Cup), FLinearColor::White, static_cast<float>(C.Flash) * FlashOn);
 		const float T = static_cast<float>(C.Wall * Scale);
 		FVector2D Prev = C.ArcPoint(0);
 		for (int32 i = 1; i <= FRacketCup::ArcSegments; ++i)
 		{
 			const FVector2D Next = C.ArcPoint(i);
-			Canvas->K2_DrawLine(S(Prev), S(Next), T, Col);
+			Canvas->K2_DrawLine(S(Prev), S(Next), T, ColCup);
 			Prev = Next;
 		}
 
@@ -71,33 +98,44 @@ void ARacketHUD::DrawHUD()
 		Canvas->TextSize(GEngine->GetMediumFont(), Txt, TW, TH, TextScale, TextScale);
 		const FVector2D LabelPos = S(FVector2D(C.CenterX, C.TopY + C.Depth() * 0.5));
 		Label(Txt, static_cast<float>(LabelPos.X) - TW * 0.5f, static_cast<float>(LabelPos.Y) - TH * 0.5f,
-			FLinearColor(1.f, 0.85f, 0.55f, 0.55f + 0.45f * static_cast<float>(C.Flash)), TextScale);
+			Col(St.CupLabel, 0.55f + 0.45f * static_cast<float>(C.Flash) * FlashOn), TextScale);
 	}
 
 	// Pins
 	for (const FRacketPin& P : Sim.Pins)
 	{
-		const FLinearColor Col = FMath::Lerp(FLinearColor(0.55f, 0.62f, 0.75f, 1.f), FLinearColor(1.f, 0.95f, 0.4f, 1.f), static_cast<float>(P.Flash));
+		const FLinearColor ColPin = FMath::Lerp(Col(St.Pin), Col(St.PinFlash), static_cast<float>(P.Flash) * FlashOn);
 		const float R = static_cast<float>(P.Radius * Scale);
-		Canvas->K2_DrawPolygon(nullptr, S(P.Pos), FVector2D(R, R), 14, Col);
+		Canvas->K2_DrawPolygon(nullptr, S(P.Pos), FVector2D(R, R), 14, ColPin);
+	}
+
+	// Flippers
+	for (const FRacketFlipper& F : Sim.Flippers)
+	{
+		const FLinearColor ColFlip = F.bActive ? Col(St.FlipperActive) : Col(St.Flipper);
+		Canvas->K2_DrawLine(S(F.Pivot), S(F.Tip()), static_cast<float>(F.HalfThick * 2.0 * Scale), ColFlip);
+		const float R = static_cast<float>(F.HalfThick * 1.3 * Scale);
+		Canvas->K2_DrawPolygon(nullptr, S(F.Pivot), FVector2D(R, R), 12, ColFlip);
+		Canvas->K2_DrawPolygon(nullptr, S(F.Tip()), FVector2D(F.HalfThick * Scale, F.HalfThick * Scale), 10, ColFlip);
 	}
 
 	// Diaphragm: faint "cone" lines down to the frame, then the flexing membrane itself.
 	const double Dx = FieldW / (MembraneNodes - 1);
+	FLinearColor ConeCol = Col(St.Diaphragm, 0.25f);
 	for (int32 i = 1; i < MembraneNodes - 1; i += 2)
 	{
 		const FVector2D Top = S(FVector2D(i * Dx, MembraneY - Sim.MemY[i]));
 		const FVector2D Bottom = S(FVector2D(i * Dx, FieldH - 4.0));
-		Canvas->K2_DrawLine(Top, Bottom, 1.f, FLinearColor(0.15f, 0.5f, 0.55f, 0.25f));
+		Canvas->K2_DrawLine(Top, Bottom, 1.f, ConeCol);
 	}
 	for (int32 i = 0; i < MembraneNodes - 1; ++i)
 	{
-		const float Energy = static_cast<float>(FMath::Min(1.0, FMath::Abs(Sim.MemY[i]) / MembraneMaxDisp));
-		const FLinearColor Col = FMath::Lerp(FLinearColor(0.2f, 0.75f, 0.8f, 1.f), FLinearColor(0.9f, 1.f, 1.f, 1.f), Energy);
+		const float Energy = static_cast<float>(FMath::Min(1.0, FMath::Abs(Sim.MemY[i]) / St.DiaphragmMaxFlex));
+		const FLinearColor ColMem = FMath::Lerp(Col(St.Diaphragm), Col(St.DiaphragmHot), Energy);
 		Canvas->K2_DrawLine(
 			S(FVector2D(i * Dx, MembraneY - Sim.MemY[i])),
 			S(FVector2D((i + 1) * Dx, MembraneY - Sim.MemY[i + 1])),
-			static_cast<float>(6.0 * Scale), Col);
+			static_cast<float>(6.0 * Scale), ColMem);
 	}
 
 	// Balls
@@ -106,66 +144,189 @@ void ARacketHUD::DrawHUD()
 		const float R = static_cast<float>(B.Radius * Scale);
 		// A caught ball fades out over its last third before it vanishes.
 		const float Fade = B.bScored
-			? static_cast<float>(FMath::Clamp((CaughtLifetime - B.ScoredAge) / (CaughtLifetime * 0.35), 0.0, 1.0))
+			? static_cast<float>(FMath::Clamp((St.CaughtSeconds - B.ScoredAge) / (St.CaughtSeconds * 0.35), 0.0, 1.0))
 			: 1.f;
-		Canvas->K2_DrawPolygon(nullptr, S(B.Pos), FVector2D(R, R), 28, FLinearColor(0.95f, 0.97f, 1.f, Fade));
+		Canvas->K2_DrawPolygon(nullptr, S(B.Pos), FVector2D(R, R), 28, Col(St.Ball, Fade));
 	}
 
 	// Score popups
-	for (const FScorePopup& P : Sim.Popups)
+	if (St.ScorePopups)
 	{
-		const float A = static_cast<float>(FMath::Clamp(1.4 - P.Age, 0.0, 1.0));
-		const FVector2D Pos = S(P.Pos + FVector2D(0.0, -P.Age * 60.0));
-		Label(FString::Printf(TEXT("+%d"), P.Score), static_cast<float>(Pos.X) - 14.f, static_cast<float>(Pos.Y),
-			FLinearColor(1.f, 0.9f, 0.4f, A), TextScale * 1.4f);
+		for (const FScorePopup& P : Sim.Popups)
+		{
+			const float A = static_cast<float>(FMath::Clamp(1.4 - P.Age, 0.0, 1.0));
+			const FVector2D Pos = S(P.Pos + FVector2D(0.0, -P.Age * 60.0));
+			Label(FString::Printf(TEXT("+%d"), P.Score), static_cast<float>(Pos.X) - 14.f, static_cast<float>(Pos.Y),
+				Col(St.Score, A), TextScale * 1.4f);
+		}
 	}
 
-	// Side panel
+	// ---- Score line (Challenge: SCORE / GOAL / TIME side by side) and the side panel ----
 	const float X = 24.f;
 	float Y = 24.f;
 	const float Line = 24.f * TextScale;
-	Label(TEXT("RACKET"), X, Y, FLinearColor(0.7f, 0.85f, 1.f, 1.f), TextScale * 1.2f); Y += Line * 1.8f;
-	Label(FString::Printf(TEXT("SCORE  %d"), Sim.Score), X, Y, FLinearColor(1.f, 0.9f, 0.4f, 1.f), TextScale * 1.5f); Y += Line * 2.2f;
+	const bool bScreensaver = GM->IsScreensaver();
 
-	if (GM->IsMicMuted())
+	if (St.SidePanel)
 	{
-		Label(TEXT("Mic: MUTED"), X, Y, FLinearColor(1.f, 0.8f, 0.35f, 1.f), TextScale);
-		Y += Line;
-		Label(TEXT("Hold SPACE for sound  (M: unmute)"), X, Y, FLinearColor(1.f, 0.85f, 0.6f, 1.f), TextScale * 0.9f);
+		Label(TEXT("RACKET"), X, Y, Col(St.Title), TextScale * 1.2f);
+		Label(GM->IsChallenge() ? FString::Printf(TEXT("CHALLENGE  LEVEL %d"), GM->GetChallenge().Level) : FString(TEXT("INFINITE")),
+			X + TextWidth(TEXT("RACKET"), TextScale * 1.2f) + 16.f * TextScale, Y + 4.f * TextScale, Col(St.Text), TextScale * 0.85f);
+		Y += Line * 1.8f;
 	}
-	else if (GM->IsMicRunning())
+
+	if (St.SidePanel || GM->IsChallenge())
 	{
-		Label(FString::Printf(TEXT("Mic: ON  (%d Hz)"), GM->GetMic().GetSampleRate()), X, Y, FLinearColor(0.5f, 1.f, 0.6f, 1.f), TextScale);
+		float PX = X;
+		const float BigScale = TextScale * 1.5f;
+		const FString ScoreTxt = FString::Printf(TEXT("SCORE %d"), GM->GetDisplayScore());
+		Label(ScoreTxt, PX, Y, Col(St.Score), BigScale);
+		PX += TextWidth(ScoreTxt, BigScale) + 28.f * TextScale;
+
+		if (GM->IsChallenge())
+		{
+			const FChallengeState& Ch = GM->GetChallenge();
+			const FString GoalTxt = FString::Printf(TEXT("GOAL %d"), Ch.Target);
+			Label(GoalTxt, PX, Y, Col(St.Title), BigScale);
+			PX += TextWidth(GoalTxt, BigScale) + 28.f * TextScale;
+
+			const bool bHurry = Ch.TimeLeft < 10.0 && !Ch.bFinished;
+			const FLinearColor TimeCol = bHurry ? FLinearColor(1.f, 0.4f, 0.35f, 1.f) : Col(St.Text);
+			Label(FString::Printf(TEXT("TIME %s"), *MinSec(Ch.TimeLeft)), PX, Y, TimeCol, BigScale);
+		}
+		Y += Line * 2.2f;
+	}
+
+	if (St.SidePanel)
+	{
+		if (GM->IsMicMuted())
+		{
+			Label(TEXT("Mic: MUTED"), X, Y, FLinearColor(1.f, 0.8f, 0.35f, 1.f), TextScale);
+			Y += Line;
+			Label(TEXT("Hold SPACE for sound  (M: unmute)"), X, Y, FLinearColor(1.f, 0.85f, 0.6f, 1.f), TextScale * 0.9f);
+		}
+		else if (GM->IsMicRunning())
+		{
+			Label(FString::Printf(TEXT("Mic: ON  (%d Hz)"), GM->GetMic().GetSampleRate()), X, Y, FLinearColor(0.5f, 1.f, 0.6f, 1.f), TextScale);
+		}
+		else
+		{
+			Label(TEXT("Mic: unavailable"), X, Y, FLinearColor(1.f, 0.5f, 0.45f, 1.f), TextScale);
+			Y += Line;
+			Label(TEXT("Hold SPACE to simulate sound"), X, Y, FLinearColor(1.f, 0.75f, 0.6f, 1.f), TextScale * 0.9f);
+		}
+		Y += Line * 1.3f;
+
+		if (St.LevelMeter)
+		{
+			const float MeterW = 220.f * TextScale, MeterH = 12.f * TextScale;
+			FillRect(FVector2D(X, Y), FVector2D(MeterW, MeterH), FLinearColor(0.12f, 0.13f, 0.16f, 1.f));
+			const float Level = GM->IsSimulatingSound() ? FMath::Max(GM->GetMeterLevel(), 0.8f) : GM->GetMeterLevel();
+			FillRect(FVector2D(X, Y), FVector2D(MeterW * Level, MeterH), FLinearColor(0.2f + 0.8f * Level, 0.9f - 0.5f * Level, 0.35f, 1.f));
+			Y += Line * 1.1f;
+		}
+		Label(FString::Printf(TEXT("Sensitivity x%.1f      Balls %d"), GM->GetSensitivity(), Sim.Balls.Num()), X, Y,
+			Col(St.Text), TextScale * 0.9f);
+		Y += Line * 2.0f;
+
+		if (!bScreensaver && St.KeyHelp)
+		{
+			const FLinearColor Dim = Col(St.Text);
+			const float Small = TextScale * 0.85f;
+			Label(TEXT("SPACE   simulate sound"), X, Y, Dim, Small); Y += Line;
+			Label(TEXT("M       mute / unmute mic"), X, Y, Dim, Small); Y += Line;
+			Label(TEXT("UP/DOWN sensitivity"), X, Y, Dim, Small); Y += Line;
+			Label(TEXT("+ / -   add / remove ball"), X, Y, Dim, Small); Y += Line;
+			Label(TEXT("CLICK   drop ball"), X, Y, Dim, Small); Y += Line;
+			Label(TEXT("G       switch Infinite / Challenge"), X, Y, Dim, Small); Y += Line;
+			Label(TEXT("T       top scores"), X, Y, Dim, Small); Y += Line;
+			Label(TEXT("R       new game"), X, Y, Dim, Small); Y += Line;
+			Label(TEXT("ESC     quit"), X, Y, Dim, Small);
+		}
+	}
+
+	// ---- Toast ("LEVEL 2 - GOAL 750") ----
+	if (GM->GetToastAlpha() > 0.f)
+	{
+		const float A = GM->GetToastAlpha();
+		LabelCentered(GM->GetToast(), static_cast<float>(ScreenW * 0.5), static_cast<float>(ScreenH * 0.12), Col(St.Score, A), TextScale * 2.0f);
+	}
+
+	// ---- Overlays: initials entry, results, top-score list ----
+	if (GM->GetPhase() != ERacketPhase::Playing || GM->IsShowingScores())
+	{
+		DrawOverlay(*GM, TextScale);
+	}
+}
+
+void ARacketHUD::DrawOverlay(const ARacketGameMode& GM, float TextScale)
+{
+	const FRacketSettings& St = GM.GetSettings();
+	const float W = static_cast<float>(Canvas->SizeX);
+	const float H = static_cast<float>(Canvas->SizeY);
+	const float CX = W * 0.5f;
+	const float Line = 26.f * TextScale;
+
+	FillRect(FVector2D::ZeroVector, FVector2D(W, H), FLinearColor(0.f, 0.f, 0.02f, 0.72f));
+
+	float Y = H * 0.14f;
+	const ERacketPhase Phase = GM.GetPhase();
+	const bool bSaver = GM.IsScreensaver();
+
+	if (Phase == ERacketPhase::EnteringInitials)
+	{
+		LabelCentered(TEXT("NEW HIGH SCORE!"), CX, Y, Col(St.Score), TextScale * 2.2f); Y += Line * 2.6f;
+		LabelCentered(FString::Printf(TEXT("%d"), GM.GetDisplayScore()), CX, Y, Col(St.Title), TextScale * 2.6f); Y += Line * 3.2f;
+		LabelCentered(TEXT("Type your initials"), CX, Y, Col(St.Text), TextScale * 1.1f); Y += Line * 1.6f;
+		FString Slots;
+		const FString& In = GM.GetInitials();
+		for (int32 i = 0; i < 3; ++i)
+		{
+			Slots += i < In.Len() ? FString::Printf(TEXT("%c  "), In[i]) : FString(TEXT("_  "));
+		}
+		LabelCentered(Slots, CX, Y, FLinearColor::White, TextScale * 2.6f); Y += Line * 3.2f;
+		LabelCentered(FString::Printf(TEXT("ENTER to save   -   left blank in %d s"), FMath::CeilToInt(GM.GetInitialsSecondsLeft())),
+			CX, Y, Col(St.Text), TextScale * 0.95f);
+		return;
+	}
+
+	if (Phase == ERacketPhase::Results)
+	{
+		LabelCentered(TEXT("TIME'S UP"), CX, Y, Col(St.Score), TextScale * 2.4f); Y += Line * 2.6f;
+		LabelCentered(FString::Printf(TEXT("FINAL SCORE  %d   (level %d)"), GM.GetDisplayScore(), GM.GetChallenge().Level),
+			CX, Y, Col(St.Title), TextScale * 1.5f); Y += Line * 3.0f;
 	}
 	else
 	{
-		Label(TEXT("Mic: unavailable"), X, Y, FLinearColor(1.f, 0.5f, 0.45f, 1.f), TextScale);
-		Y += Line;
-		Label(TEXT("Hold SPACE to simulate sound"), X, Y, FLinearColor(1.f, 0.75f, 0.6f, 1.f), TextScale * 0.9f);
+		LabelCentered(TEXT("TOP SCORES"), CX, Y, Col(St.Score), TextScale * 2.0f); Y += Line * 2.6f;
 	}
-	Y += Line * 1.3f;
 
-	// Input level meter
-	const float MeterW = 220.f * TextScale, MeterH = 12.f * TextScale;
-	FillRect(FVector2D(X, Y), FVector2D(MeterW, MeterH), FLinearColor(0.12f, 0.13f, 0.16f, 1.f));
-	const float Level = GM->IsSimulatingSound() ? FMath::Max(GM->GetMeterLevel(), 0.8f) : GM->GetMeterLevel();
-	FillRect(FVector2D(X, Y), FVector2D(MeterW * Level, MeterH), FLinearColor(0.2f + 0.8f * Level, 0.9f - 0.5f * Level, 0.35f, 1.f));
-	Y += Line * 1.1f;
-	Label(FString::Printf(TEXT("Sensitivity x%.1f"), GM->GetSensitivity()), X, Y, FLinearColor(0.75f, 0.78f, 0.85f, 1.f), TextScale * 0.9f);
-	Y += Line * 2.0f;
-
-	if (GM->IsScreensaver())
+	// The table: rank, initials, score, mode, time.
+	const FTopScores& T = GM.GetTopScores();
+	const float Small = TextScale * 1.0f;
+	const float X0 = CX - 250.f * TextScale;
+	if (T.Entries.empty())
 	{
-		return; // screensaver: score and mic only, no key help
+		LabelCentered(TEXT("no scores yet"), CX, Y, Col(St.Text), Small);
+		Y += Line;
+	}
+	for (size_t i = 0; i < T.Entries.size(); ++i)
+	{
+		const FScoreEntry& E = T.Entries[i];
+		const bool bMine = static_cast<int32>(i) == GM.GetHighlightRank();
+		const FLinearColor C = bMine ? Col(St.Score) : Col(St.Text);
+		Label(FString::Printf(TEXT("%d."), static_cast<int32>(i) + 1), X0, Y, C, Small);
+		Label(E.Initials.empty() ? FString(TEXT("---")) : FString(UTF8_TO_TCHAR(E.Initials.c_str())), X0 + 50.f * TextScale, Y, C, Small);
+		Label(FString::FromInt(E.Score), X0 + 130.f * TextScale, Y, C, Small);
+		Label(E.Mode == "challenge" ? TEXT("CHALLENGE") : TEXT("INFINITE"), X0 + 240.f * TextScale, Y, C, Small * 0.85f);
+		Label(FString(UTF8_TO_TCHAR(E.Stamp.c_str())), X0 + 350.f * TextScale, Y, C, Small * 0.85f);
+		Y += Line;
 	}
 
-	const FLinearColor Dim(0.6f, 0.63f, 0.7f, 1.f);
-	const float Small = TextScale * 0.85f;
-	Label(TEXT("SPACE   simulate sound"), X, Y, Dim, Small); Y += Line;
-	Label(TEXT("M       mute / unmute mic"), X, Y, Dim, Small); Y += Line;
-	Label(TEXT("UP/DOWN sensitivity"), X, Y, Dim, Small); Y += Line;
-	Label(TEXT("N / B   add ball"), X, Y, Dim, Small); Y += Line;
-	Label(TEXT("CLICK   drop ball"), X, Y, Dim, Small); Y += Line;
-	Label(TEXT("R       new random field"), X, Y, Dim, Small); Y += Line;
-	Label(TEXT("ESC     quit"), X, Y, Dim, Small);
+	Y += Line;
+	if (!bSaver)
+	{
+		LabelCentered(Phase == ERacketPhase::Results ? TEXT("Press R or ENTER to play again   -   ESC to quit") : TEXT("Press T to close"),
+			CX, Y, Col(St.Text), TextScale * 0.95f);
+	}
 }

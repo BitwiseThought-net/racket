@@ -145,13 +145,16 @@ When the game starts, the side panel shows **Mic: ON (48000 Hz)** if the microph
 
 Sound only moves a ball that is in direct contact with the diaphragm. A ball resting on a silent diaphragm waits for
 you to make noise. A ball only scores once it has *settled* in a cup (it must stay inside the bowl, nearly at rest, for about 0.4 s; the bowl slows it down so it comes to rest). One that rolls or bounces back out scores nothing and simply stays in play. A settled ball is then untouchable (the diaphragm and other balls can't affect
-it), fades out after about a second (`CaughtLifetime`) and is immediately replaced by a new ball at the top. A ball
+it), fades out after about a second (`gameplay.caughtSeconds`) and is immediately replaced by a new ball at the top. A ball
 wedged anywhere else (for example beside a cup) is popped loose after about 2.5 seconds.
 
 ## 4a. Screensaver
 
 Racket can run as your screensaver: fullscreen, everything the same (microphone, mute, sensitivity), and **any key,
-click or mouse movement ends it**. Nothing needs installing by hand; the scripts do the setup.
+click or mouse movement ends it**. Each screensaver game is randomly **Infinite** or **Challenge** (see *Game modes*),
+and **auto-bump** is on, so a ball that comes to rest on the diaphragm is nudged after a couple of seconds and the
+display never stalls. Both are set in the `screensaver` section of `config.json`, which the screensaver reads like the
+normal game. Nothing needs installing by hand; the scripts do the setup.
 
 | | Windows | Ubuntu Linux |
 |---|---|---|
@@ -181,20 +184,71 @@ In screensaver mode the key help is hidden, and the screensaver never changes yo
 
 | Input | Action |
 |---|---|
-| Microphone | Drives the diaphragm. Louder = bigger bulge and a harder kick |
+| Microphone | Drives the diaphragm and the flippers. Louder = bigger bulge and a harder kick |
 | **Space** (hold) | Simulated sound, for testing or if there is no mic |
 | **M** | Mute / unmute the microphone, to play with the Space bar only (e.g. in a noisy room). Remembered between runs |
 | **Up / Down** | Microphone sensitivity (a level meter in the side panel shows the input). Remembered between runs |
-| **N** or **B** | Add a ball at the top (max 10 at once, oldest is removed) |
+| **+** (also numpad +) | Add a ball at the top (up to `maxBalls`, default 100) |
+| **-** (also numpad -) | Remove a ball (down to `minBalls`, default 1) |
 | **Left click** | Drop a ball at the cursor |
-| **R** | Generate a new random layout and reset the score |
+| **G** | Switch between **Infinite** and **Challenge** mode (starts a new game; remembered between runs) |
+| **T** | Show / hide the top-score list |
+| **R** | New game: a new random layout, score reset |
 | **Esc** | Quit |
 
-(In screensaver mode every key, click or mouse movement exits instead.)
+The game starts with 8 balls. In screensaver mode every key, click or mouse movement exits instead.
+
+### Game modes
+* **Infinite**: play as long as you like. Caught balls are replaced, so there is always something falling.
+* **Challenge**: the panel shows **SCORE**, a **GOAL** and a **TIME** side by side. Reach the goal before the timer
+  hits zero and you advance: the next level has a higher goal (cumulative) and a fresh timer. The time for a level
+  depends on how many points it asks for (`points x secondsPerPoint + baseSeconds`, between a minimum and a maximum),
+  so bigger goals get more time. When time runs out the game ends. The numbers are in the `challenge` section of
+  `config.json`.
+* **Screensaver:** picks Infinite or Challenge at random for each game (or a fixed one; see `screensaver.mode`). A
+  finished Challenge shows its results for a few seconds, then a new game starts.
+
+### Top scores
+When a game ends (Challenge time-up, or you press **R**, **G** or **Esc**) and the score makes the top list (10 entries),
+you are asked to type up to three **initials** (letters/digits, Backspace to correct, Enter to save). If you do not type
+anything within 15 seconds the entry is saved **blank**. Each entry stores the score, the mode and a timestamp. The
+list is shown after a Challenge and with **T**; it is saved in `Saved/Racket/TopScores.json` under the game folder.
+Screensaver games are never recorded.
+
+### Auto-bump
+With `"autoBump": true` a ball that comes to rest on a silent diaphragm for `autoBumpSeconds` (default 2) gets an
+automatic bump, as if there had been a sound. It is always on in the screensaver (`screensaver.autoBump`) so the
+display never stalls, and off by default in normal play.
 
 ## 6. Configuring
 
-Settings are compiled in: change them, then re-run the build script.
+Almost everything is set in **`config.json`**, next to the game (`Packaged/Linux/config.json`,
+`Packaged\Windows\config.json`; the build copies the default one there and never overwrites yours). Edit it with any
+text editor and restart the game. Every key is optional: leave one out and its default is used. Mistakes (a typo, a
+number out of range) are reported in the game log and the default is used instead; an invalid file falls back to all
+defaults. The file in the project root is the template. To use a different file: `run.sh -- -RacketConfig=/path/to/config.json`.
+
+| Section | What it controls |
+|---|---|
+| `gameplay` | `mode`, `startingBalls` (8), `minBalls` (1), `maxBalls` (100), `cupScores` (one cup per entry), `pinCount`, how long a ball must rest in a cup to score, how long a scored ball stays, `autoBump` |
+| `challenge` | `startGoal`, `goalGrowth`, `secondsPerPoint`, `baseSeconds`, `minSeconds`, `maxSeconds` |
+| `highScores` | `maxEntries`, `initialsSeconds` |
+| `screensaver` | `mode` (`random`, `infinite`, `challenge`), `autoBump`, `resultSeconds` |
+| `audio` | starting `sensitivity`, `noiseGate`, `micMuted` |
+| `physics` | `gravity`, `airDrag`, `maxBallSpeed`, `ballRadius`, `pinRadius`, the bounce of pins/walls/cups/balls, and the `diaphragm` (`bounce`, `maxFlex`, `maxSpeed`, `stiffnessHz`, `damping`, `waveSpeed`) |
+| `flippers` | `enabled` (**set to false to leave the flippers out**), `count`, `minLength`, `maxLength`, `threshold`, `restAngle`, `flipAngle`, `speed`, `returnSpeed`, `bounce` |
+| `display` | `fullscreen`, `width`, `height`, `vsync`, `maxFps`, and switches for the side panel, key help, score popups, flash effects and level meter |
+| `colors` | every colour as `"#RRGGBB"`: background, playfield, frame, ball, pin, pinFlash, cup, cupLabel, diaphragm, diaphragmHot, flipper, flipperActive, text, score, title |
+
+What you change with the keys while playing (**Up/Down** sensitivity, **M** mute, **G** mode) is remembered in
+`Saved/Config/<platform>/GameUserSettings.ini` and takes priority over the starting values in `config.json`.
+The unit tests parse the shipped `config.json` and check that it is valid and equals the built-in defaults.
+
+### Flippers
+A few small pinball-style flippers are placed at random spots above the cups. They swing up when the sound is loud
+enough (each one has a slightly different trigger level, so louder sounds raise more of them) and relax when it is quiet.
+They are placed so that a ball can never get wedged against one (the whole area a flipper can sweep keeps a full ball-width
+gap from walls, cups, pins and other flippers). To play without them: `"flippers": { "enabled": false }`.
 
 ### 6.1 Microphone and sensitivity
 * **Mute:** press **M** to ignore the microphone completely (the side panel shows *Mic: MUTED*). Holding **Space**
@@ -204,32 +258,31 @@ Settings are compiled in: change them, then re-run the build script.
   settings *before* launching the game.
 * If the diaphragm barely moves, press **Up**; if it is always maxed out, press **Down**. Normal speaking should
   reach roughly half the level meter.
-* Default sensitivity: `Sensitivity = 12.f` in `Source/Racket/RacketGameMode.h`. The noise gate (RMS treated as
-  silence) is `RacketAudio::NoiseGate` in `Source/Racket/DriveAudio.h`: raise it if room noise moves the diaphragm.
+* Starting sensitivity and the noise gate (RMS treated as silence) are `audio.sensitivity` and `audio.noiseGate` in
+  `config.json`: raise the gate if room noise moves the diaphragm.
 
 ### 6.2 Physics and feel
-All physics constants are in the `RacketConfig` namespace at the top of `Source/Racket/RacketSim.h`:
+The `physics` section of `config.json` (defaults in `Source/Racket/RacketSettings.h`):
 
-| Constant | Effect |
+| Key | Effect |
 |---|---|
-| `Gravity` | How fast the ball falls (default 900) |
-| `BallRadius`, `PinRadius` | Sizes. Keep `BallRadius` below half the narrowest pin gap |
-| `MinGap` | Smallest gap (surface to surface) the layout allows between any two pins, cups, side walls or the diaphragm. It is wider than a ball, so a ball can never get wedged in a slot |
-| `CupSettleTime`, `CupSettleSpeed`, `CupDamping` | How long and how slowly a ball must rest inside a cup before it scores, and how strongly a bowl slows it |
-| `CaughtLifetime` | Seconds a scored ball stays in its cup before it vanishes and a new ball drops |
-| `PinRestitution`, `WallRestitution`, `CupRestitution`, `BallRestitution` | Bounciness (0 = dead, 1 = perfectly elastic) |
-| `MembraneRestitution` | How bouncy the diaphragm is |
-| `MembraneMaxDisp` | Max flex of the diaphragm at full drive |
-| `MembraneMaxSpeed` | Max speed of the diaphragm surface. **The main "launch power" control** |
-| `MembraneOmega`, `MembraneZeta` | Stiffness and damping of the diaphragm (lower omega = softer, laggier) |
-| `WaveSpeed` | How fast audio ripples travel outward from the centre |
-| `MaxBalls` | Ball cap |
+| `gravity` | How fast the ball falls (default 900) |
+| `ballRadius`, `pinRadius` | Sizes. The layout always keeps a gap of `2 x ballRadius + 10` between objects, so a ball cannot wedge |
+| `pinBounce`, `wallBounce`, `cupBounce`, `ballBounce` | Bounciness (0 = dead, 1 = perfectly elastic) |
+| `diaphragm.bounce` | How bouncy the diaphragm is |
+| `diaphragm.maxFlex` | Max flex of the diaphragm at full drive |
+| `diaphragm.maxSpeed` | Max speed of the diaphragm surface. **The main "launch power" control** |
+| `diaphragm.stiffnessHz`, `diaphragm.damping` | Stiffness and damping of the diaphragm (lower = softer, laggier) |
+| `diaphragm.waveSpeed` | How fast audio ripples travel outward from the centre |
+
+The cup-settling behaviour (`gameplay.settleSeconds`, `settleSpeed`, `cupDamping`) and `caughtSeconds` are in the
+`gameplay` section.
 
 ### 6.3 Layout and scoring
-In `FRacketSim::Generate` (`RacketSim.cpp`): `Widths[]` and `Scores[]` define the six cups (a cup's depth is half its width) (narrower = more
-points); the pin count cap, spacing (`Lerp(54, 100, T)`) and vertical range (`PinTop` / `PinBottom`) control pin
-density (pins are generated only ABOVE the highest cup); the cup position range is the `Rand(...)` call at the top. The unit tests check the layout
-invariants (cups inside the field and not overlapping, pin spacing, narrower cups worth more), so a bad edit shows up
+`gameplay.cupScores` defines the cups (one per entry, 1 to 8; the narrowest cup is worth the most; a cup's depth is
+half its width). `gameplay.pinCount` caps the pins. The layout generator is `FRacketSim::Generate` in
+`RacketSim.cpp`; pins are generated only ABOVE the highest cup. The unit tests check the layout invariants (cups inside
+the field and not overlapping, gaps around every pin, cup and flipper, narrower cups worth more), so a bad edit shows up
 in `./run.sh --tests`.
 
 ### 6.4 Engine/project settings
@@ -302,6 +355,8 @@ set `UE_ROOT` in the runner's environment, and set the repository variable `UNRE
 
 ```
 Racket.uproject
+config.json                          settings template (copied next to the packaged game)
+screensaver/                         Windows launcher (Racket.scr source) and the Linux idle-trigger script
 build.sh / build.bat / build.ps1     install prerequisites, test, package the game
 run.sh   / run.bat   / run.ps1       run the packaged game (or tests / smoke test)
 Config/                              Engine/game/input settings
@@ -310,6 +365,8 @@ Source/
   Racket/
     Racket.Build.cs                  module dependencies
     RacketSim.*                    engine-independent 2D physics, layout and scoring
+    RacketSettings.h                 config.json reader + all settings (engine-independent)
+    RacketGame.h                     Challenge rules and the high-score table (engine-independent)
     DriveAudio.h                     engine-independent audio -> diaphragm mapping
     MicInput.*                       microphone capture (Unreal)
     RacketGameMode.*                 fixed-step loop, input (Unreal)
@@ -332,8 +389,10 @@ badges/                              generated status badges (committed by CI)
 | Side panel says **Mic: unavailable** | Check the OS microphone permission (Windows) or default input device (Ubuntu) and that no app holds the mic exclusively. Meanwhile hold **Space** to play |
 | Diaphragm moves with no sound | Raise `NoiseGate` in `DriveAudio.h`, or lower sensitivity with **Down** |
 | Diaphragm barely reacts | Raise sensitivity with **Up**; check the OS input volume and the default input device |
-| Ball always hits the ceiling | Lower `MembraneMaxSpeed` in `RacketSim.h` |
-| Ball rarely leaves the bottom | Raise `MembraneMaxSpeed` or `MembraneMaxDisp`, or lower `Gravity` |
+| A setting in `config.json` has no effect | Check the game log (`Saved/Logs/Racket.log`) for lines starting `Racket config:` (typo, wrong type or out-of-range value). An invalid file is ignored entirely. Restart the game after editing |
+| Top scores disappeared | They are stored in `Saved/Racket/TopScores.json` next to the game; delete that file to reset the list |
+| Ball always hits the ceiling | Lower `physics.diaphragm.maxSpeed` in `config.json` |
+| Ball rarely leaves the bottom | Raise `physics.diaphragm.maxSpeed` or `maxFlex`, or lower `physics.gravity` |
 | Windows: "running scripts is disabled" | Use `build.bat` / `run.bat` (they bypass the policy for that run), or `powershell -ExecutionPolicy Bypass -File .\build.ps1` |
 | Windows: `Could not find NetFxSDK install dir` / `RulesError` from UnrealBuildTool | The **.NET Framework 4.8 SDK** is missing from Visual Studio. `build.bat` installs it automatically (accept the Windows UAC prompt; it can take several minutes). Just re-run `build.bat` |
 | Windows: Visual Studio install fails or is skipped | Re-run `build.bat` from an elevated prompt, or install "Desktop development with C++" yourself and use `-SkipPrereqs` |

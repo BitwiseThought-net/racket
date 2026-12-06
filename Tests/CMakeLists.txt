@@ -25,7 +25,10 @@ add_executable(racket_tests
   main.cpp
   test_sim.cpp
   test_audio.cpp
+  test_game.cpp
   ${RACKET_SRC}/RacketSim.cpp)
+
+target_compile_definitions(racket_tests PRIVATE RACKET_CONFIG_JSON_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../config.json")
 
 # shim/ provides CoreMinimal.h etc. in place of Unreal Engine.
 target_include_directories(racket_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shim ${RACKET_SRC})
