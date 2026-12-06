@@ -41,6 +41,7 @@ namespace FMath
 	template <class T> T Max(T A, T B) { return A > B ? A : B; }
 	template <class T> T Min(T A, T B) { return A < B ? A : B; }
 	template <class T> T Abs(T A) { return A < 0 ? -A : A; }
+	template <class T> T Square(T A) { return A * A; }
 	inline double Sqrt(double X) { return std::sqrt(X); }
 	inline double Sin(double X) { return std::sin(X); }
 	inline double Pow(double A, double B) { return std::pow(A, B); }
@@ -54,6 +55,7 @@ struct TArray : std::vector<T>
 	int32 Num() const { return static_cast<int32>(this->size()); }
 	void Reset() { this->clear(); }
 	void Init(const T& V, int32 N) { this->assign(static_cast<size_t>(N), V); }
+	template <class P> void Sort(P Pred) { std::sort(this->begin(), this->end(), Pred); }
 	void RemoveAt(int32 I) { this->erase(this->begin() + I); }
 	void RemoveAtSwap(int32 I) { (*this)[static_cast<size_t>(I)] = this->back(); this->pop_back(); }
 };

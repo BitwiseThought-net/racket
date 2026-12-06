@@ -1,0 +1,122 @@
+{
+  "_comment": "Racket settings. Every key is optional: delete any you don't want to change. Edit, save, restart the game. Mistakes are reported in the game's log and the default is used instead.",
+
+  "gameplay": {
+    "mode": "infinite",
+    "_mode": "\"infinite\" (play forever) or \"challenge\" (reach a rising goal score before the timer runs out). Press G in the game to switch; your last choice is remembered.",
+    "startingBalls": 8,
+    "minBalls": 1,
+    "maxBalls": 100,
+    "_balls": "The - key removes balls down to minBalls; the + key adds balls up to maxBalls.",
+    "cupScores": [100, 75, 50, 25, 15, 10],
+    "_cupScores": "One cup per entry (1 to 8). The narrowest cup scores the most.",
+    "pinCount": 150,
+    "_pinCount": "Upper limit on the number of pins (they only appear above the cups). 0 = no pins.",
+    "settleSeconds": 0.4,
+    "settleSpeed": 80,
+    "cupDamping": 3.0,
+    "_settle": "A ball scores after resting in a cup for settleSeconds, slower than settleSpeed. Balls that bounce out do not score.",
+    "caughtSeconds": 1.0,
+    "_caughtSeconds": "How long a scored ball stays in its cup before it vanishes and a new ball drops in.",
+    "autoBump": false,
+    "autoBumpSeconds": 2.0,
+    "_autoBump": "When true, a ball resting on a silent diaphragm for autoBumpSeconds gets an automatic bump. (Always on in the screensaver, see below.)"
+  },
+
+  "challenge": {
+    "startGoal": 300,
+    "goalGrowth": 1.35,
+    "secondsPerPoint": 0.2,
+    "baseSeconds": 15,
+    "minSeconds": 30,
+    "maxSeconds": 300,
+    "_challenge": "Level 1 needs startGoal points; each level asks goalGrowth times more than the last. The time for a level = points * secondsPerPoint + baseSeconds, kept between minSeconds and maxSeconds. Reaching the goal starts the next level; running out of time ends the game."
+  },
+
+  "highScores": {
+    "maxEntries": 10,
+    "initialsSeconds": 15,
+    "_highScores": "A score that makes the top list asks for initials. If none are typed within initialsSeconds the entry is saved blank. Scores live in Saved/Racket/TopScores.json."
+  },
+
+  "screensaver": {
+    "mode": "random",
+    "_mode": "\"random\" (picks Infinite or Challenge each game), \"infinite\" or \"challenge\".",
+    "autoBump": true,
+    "resultSeconds": 8,
+    "_screensaver": "In screensaver mode a finished Challenge shows its results for resultSeconds, then a new game starts."
+  },
+
+  "audio": {
+    "sensitivity": 12,
+    "noiseGate": 0.004,
+    "micMuted": false,
+    "_audio": "Starting values. In the game, Up/Down and M change sensitivity and mute; those choices are remembered and win over this file."
+  },
+
+  "physics": {
+    "gravity": 900,
+    "airDrag": 0.03,
+    "maxBallSpeed": 1500,
+    "ballRadius": 14,
+    "pinRadius": 6,
+    "pinBounce": 0.55,
+    "wallBounce": 0.5,
+    "cupBounce": 0.35,
+    "ballBounce": 0.8,
+    "diaphragm": {
+      "bounce": 0.55,
+      "maxFlex": 34,
+      "maxSpeed": 800,
+      "stiffnessHz": 30,
+      "damping": 0.35,
+      "waveSpeed": 3500
+    }
+  },
+
+  "flippers": {
+    "enabled": true,
+    "count": 4,
+    "minLength": 34,
+    "maxLength": 46,
+    "threshold": 0.25,
+    "restAngle": 30,
+    "flipAngle": 30,
+    "speed": 16,
+    "returnSpeed": 8,
+    "bounce": 0.6,
+    "_flippers": "Small pinball flippers at random spots that swing up when the sound is louder than threshold. Set enabled to false (or count to 0) to leave them out."
+  },
+
+  "display": {
+    "fullscreen": false,
+    "width": 900,
+    "height": 1000,
+    "vsync": true,
+    "maxFps": 0,
+    "sidePanel": true,
+    "keyHelp": true,
+    "scorePopups": true,
+    "flashEffects": true,
+    "levelMeter": true,
+    "_display": "maxFps 0 = unlimited. The screensaver is always fullscreen."
+  },
+
+  "colors": {
+    "background": "#040405",
+    "playfield": "#0B0D11",
+    "frame": "#596173",
+    "ball": "#F2F7FF",
+    "pin": "#8C9EBF",
+    "pinFlash": "#FFF266",
+    "cup": "#F29E33",
+    "cupLabel": "#FFD98C",
+    "diaphragm": "#33BFCC",
+    "diaphragmHot": "#E6FFFF",
+    "flipper": "#D94CA6",
+    "flipperActive": "#FFB2E6",
+    "text": "#99A1B2",
+    "score": "#FFE666",
+    "title": "#B2D9FF"
+  }
+}

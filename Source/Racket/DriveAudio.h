@@ -48,12 +48,12 @@ namespace RacketAudio
 	 * The microphone only counts when it is running and not muted; the SPACE simulator always counts.
 	 */
 	inline double ComposeDrive(bool bMicActive, const FDriveSample& Sample, double Sensitivity,
-		bool bSimulate, double SynthPhase)
+		bool bSimulate, double SynthPhase, double Gate = NoiseGate)
 	{
 		double Drive = 0.0;
 		if (bMicActive)
 		{
-			Drive += MapDrive(Sample, Sensitivity);
+			Drive += MapDrive(Sample, Sensitivity, Gate);
 		}
 		if (bSimulate)
 		{

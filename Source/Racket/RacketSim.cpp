@@ -76,39 +76,61 @@ FRacketSim::FRacketSim()
 	DelaySteps.Init(0, MembraneNodes);
 	Shape.Init(0.0, MembraneNodes);
 
-	const double Dx = FieldW / (MembraneNodes - 1);
 	for (int32 i = 0; i < MembraneNodes; ++i)
 	{
 		const double U = static_cast<double>(i) / (MembraneNodes - 1);
 		Shape[i] = FMath::Pow(FMath::Sin(3.14159265358979 * U), 0.6);
-		const double DistFromCentre = FMath::Abs(i * Dx - FieldW * 0.5);
-		DelaySteps[i] = FMath::Clamp(static_cast<int32>(DistFromCentre / WaveSpeed * StepRate), 0, HistLen - 1);
 	}
+	RecomputeMembrane();
 	Rng.Initialize(1);
+}
+
+void FRacketSim::ApplySettings(const FRacketSettings& InSettings)
+{
+	Settings = InSettings;
+	RecomputeMembrane();
+}
+
+// Ripples travel outward from the centre at WaveSpeed: nodes further out see the drive later.
+void FRacketSim::RecomputeMembrane()
+{
+	const double Dx = FieldW / (MembraneNodes - 1);
+	for (int32 i = 0; i < MembraneNodes; ++i)
+	{
+		const double DistFromCentre = FMath::Abs(i * Dx - FieldW * 0.5);
+		DelaySteps[i] = FMath::Clamp(static_cast<int32>(DistFromCentre / Settings.DiaphragmWaveSpeed * StepRate), 0, HistLen - 1);
+	}
 }
 
 void FRacketSim::Generate(int32 Seed)
 {
+	RecomputeMembrane();
 	Rng.Initialize(Seed);
 	Balls.Reset();
 	Pins.Reset();
 	Cups.Reset();
+	Flippers.Reset();
 	Popups.Reset();
 	Score = 0;
 
-	// --- Cups: narrower = harder = more points ---
-	static const double Widths[] = { 52.0, 64.0, 76.0, 90.0, 106.0, 126.0 };
-	static const int32 Scores[] = { 100, 75, 50, 25, 15, 10 };
-	for (int32 k = 0; k < 6; ++k)
+	const double Gap = Settings.MinGap();
+
+	// --- Cups: one per configured score; narrower = harder = more points ---
+	TArray<int32> Scores;
+	for (int Sc : Settings.CupScores) { Scores.Add(static_cast<int32>(Sc)); }
+	if (Scores.Num() == 0) { Scores.Add(10); }
+	Scores.Sort([](int32 A, int32 B) { return A > B; });
+	const int32 NumCups = FMath::Min(Scores.Num(), 8);
+	for (int32 k = 0; k < NumCups; ++k)
 	{
 		FRacketCup C;
-		C.Width = Widths[k];
+		C.Width = NumCups == 1 ? 90.0 : FMath::Lerp(52.0, 126.0, static_cast<double>(k) / (NumCups - 1));
 		C.Score = Scores[k];
 		C.Wall = 6.0;
 
 		// Lowest allowed cup bottom: clear of the diaphragm even at its highest flex (incl. overshoot).
-		const double MaxBottom = MembraneY - MembraneMaxDisp * 1.2 - 3.0 - MinGap - C.Wall * 0.5;
-		const double SideMargin = MinGap + C.Wall * 0.5;
+		const double MaxBottom = MembraneY - Settings.DiaphragmMaxFlex * 1.2 - 3.0 - Gap - C.Wall * 0.5;
+		const double SideMargin = Gap + C.Wall * 0.5;
 
 		for (int32 Attempt = 0; Attempt < 2000; ++Attempt)
 		{
@@ -122,7 +144,7 @@ void FRacketSim::Generate(int32 Seed)
 			{
 				double BX0, BY0, BX1, BY1;
 				CupRect(O, BX0, BY0, BX1, BY1);
-				if (RectGap(AX0, AY0, AX1, AY1, BX0, BY0, BX1, BY1) < MinGap)
+				if (RectGap(AX0, AY0, AX1, AY1, BX0, BY0, BX1, BY1) < Gap)
 				{
 					bOk = false;
 					break;
@@ -136,32 +158,83 @@ void FRacketSim::Generate(int32 Seed)
 		}
 	}
 
-	// --- Pins: dart-throwing, denser near the top, sparser near the cups ---
-	// Every pin keeps at least MinGap (surface to surface) from the walls, cups and other pins.
+	// Pins and flippers live only ABOVE the cups: the lowest pin centre is a full gap above the highest rim.
 	const double PinTop = 130.0;
-	// Pins live only ABOVE the cups: the lowest pin is a full MinGap above the highest cup's rim.
-	double PinBottom = MembraneY - MembraneMaxDisp * 1.2 - 3.0 - MinGap - PinRadius; // clear of the diaphragm
+	double PinBottom = MembraneY - Settings.DiaphragmMaxFlex * 1.2 - 3.0 - Gap - Settings.PinRadius; // clear of the diaphragm
 	for (const FRacketCup& C : Cups)
 	{
-		PinBottom = FMath::Min(PinBottom, C.TopY - C.Wall * 0.5 - MinGap - PinRadius);
+		PinBottom = FMath::Min(PinBottom, C.TopY - C.Wall * 0.5 - Gap - Settings.PinRadius);
 	}
-	const double PinSide = MinGap + PinRadius;
-	for (int32 Attempt = 0; Attempt < 8000 && Pins.Num() < 150; ++Attempt)
+	PinBottom = FMath::Max(PinBottom, PinTop + 50.0);
+
+	// --- Flippers (optional): random small flippers. Each one reserves its whole swept disc, kept a full gap
+	// away from walls, cups, the diaphragm and other flippers, so a ball can never wedge against one. ---
+	if (Settings.FlippersEnabled)
+	{
+		const double MembraneTopMost = MembraneY - Settings.DiaphragmMaxFlex * 1.2 - 3.0;
+		for (int32 k = 0; k < Settings.FlipperCount; ++k)
+		{
+			FRacketFlipper F;
+			F.Length = Rand(Settings.FlipperMinLength, Settings.FlipperMaxLength);
+			F.Side = Rng.FRand() < 0.5 ? 1.0 : -1.0;
+			F.RestAngle = Settings.FlipperRestAngle * 3.14159265358979 / 180.0;
+			F.FlipAngle = -Settings.FlipperFlipAngle * 3.14159265358979 / 180.0;
+			F.Angle = F.RestAngle;
+			F.Threshold = FMath::Min(0.95, Settings.FlipperThreshold * Rand(0.7, 1.3));
+			const double Sweep = F.SweepRadius();
+
+			for (int32 Attempt = 0; Attempt < 600; ++Attempt)
+			{
+				F.Pivot = FVector2D(Rand(Gap + Sweep, FieldW - Gap - Sweep), Rand(90.0 + Sweep, MembraneTopMost - Gap - Sweep));
+				bool bOk = true;
+				for (const FRacketCup& C : Cups)
+				{
+					double X0, Y0, X1, Y1;
+					CupRect(C, X0, Y0, X1, Y1);
+					if (RectGap(F.Pivot.X, F.Pivot.Y, F.Pivot.X, F.Pivot.Y, X0, Y0, X1, Y1) - Sweep < Gap)
+					{
+						bOk = false;
+						break;
+					}
+				}
+				for (const FRacketFlipper& O : Flippers)
+				{
+					if (!bOk) { break; }
+					bOk = FVector2D::DistSquared(F.Pivot, O.Pivot) >= FMath::Square(Sweep + O.SweepRadius() + Gap);
+				}
+				if (bOk)
+				{
+					Flippers.Add(F);
+					break;
+				}
+			}
+		}
+	}
+
+	// --- Pins: dart-throwing, denser near the top, sparser near the cups ---
+	// Every pin keeps at least a full gap (surface to surface) from the walls, cups, flippers and other pins.
+	const double PinSide = Gap + Settings.PinRadius;
+	for (int32 Attempt = 0; Attempt < 8000 && Pins.Num() < Settings.PinCount; ++Attempt)
 	{
 		const FVector2D P(Rand(PinSide, FieldW - PinSide), Rand(PinTop, PinBottom));
 		const double T = (P.Y - PinTop) / (PinBottom - PinTop);
-		const double Spacing = FMath::Max(FMath::Lerp(54.0, 100.0, T), 2.0 * PinRadius + MinGap);
+		const double Spacing = FMath::Max(FMath::Lerp(54.0, 100.0, T), 2.0 * Settings.PinRadius + Gap);
 
 		bool bOk = true;
 		for (const FRacketCup& C : Cups)
 		{
 			double X0, Y0, X1, Y1;
 			CupRect(C, X0, Y0, X1, Y1);
-			if (RectGap(P.X, P.Y, P.X, P.Y, X0, Y0, X1, Y1) < PinRadius + MinGap)
+			if (RectGap(P.X, P.Y, P.X, P.Y, X0, Y0, X1, Y1) < Settings.PinRadius + Gap)
 			{
 				bOk = false;
 				break;
 			}
+		}
+		for (const FRacketFlipper& F : Flippers)
+		{
+			if (!bOk) { break; }
+			bOk = FVector2D::DistSquared(P, F.Pivot) >= FMath::Square(F.SweepRadius() + Settings.PinRadius + Gap);
 		}
 		if (bOk)
 		{
@@ -178,6 +251,7 @@ void FRacketSim::Generate(int32 Seed)
 		{
 			FRacketPin Pin;
 			Pin.Pos = P;
+			Pin.Radius = Settings.PinRadius;
 			Pins.Add(Pin);
 		}
 	}
@@ -189,7 +263,24 @@ void FRacketSim::Generate(int32 Seed)
 	}
 	for (double& H : DriveHist) { H = 0.0; }
 
-	SpawnBallAtTop();
+	// Starting balls: scattered along the top, not overlapping where there is room for that.
+	BumpTimer = 0.0;
+	const int32 Start = FMath::Clamp(Settings.StartingBalls, FMath::Max(1, Settings.MinBalls), Settings.MaxBalls);
+	for (int32 i = 0; i < Start; ++i)
+	{
+		FVector2D P(Rand(70.0, FieldW - 70.0), Rand(22.0, 90.0));
+		for (int32 Attempt = 0; Attempt < 40; ++Attempt)
+		{
+			bool bClear = true;
+			for (const FRacketBall& O : Balls)
+			{
+				if (FVector2D::DistSquared(P, O.Pos) < FMath::Square(2.0 * Settings.BallRadius + 2.0)) { bClear = false; break; }
+			}
+			if (bClear) { break; }
+			P = FVector2D(Rand(70.0, FieldW - 70.0), Rand(22.0, 90.0));
+		}
+		SpawnBall(P, FVector2D(Rand(-60.0, 60.0), 0.0));
+	}
 }
 
 void FRacketSim::SpawnBallAtTop()
@@ -205,23 +296,71 @@ void FRacketSim::SpawnBall(const FVector2D& Pos, const FVector2D& Vel)
 		return;
 	}
 	const FVector2D SafeVel(
-		std::isfinite(Vel.X) ? FMath::Clamp(Vel.X, -MaxBallSpeed, MaxBallSpeed) : 0.0,
-		std::isfinite(Vel.Y) ? FMath::Clamp(Vel.Y, -MaxBallSpeed, MaxBallSpeed) : 0.0);
+		std::isfinite(Vel.X) ? FMath::Clamp(Vel.X, -Settings.MaxBallSpeed, Settings.MaxBallSpeed) : 0.0,
+		std::isfinite(Vel.Y) ? FMath::Clamp(Vel.Y, -Settings.MaxBallSpeed, Settings.MaxBallSpeed) : 0.0);
 
-	if (Balls.Num() >= MaxBalls)
+	if (Balls.Num() >= Settings.MaxBalls)
 	{
 		Balls.RemoveAt(0);
 	}
 	FRacketBall B;
-	B.Pos = FVector2D(FMath::Clamp(Pos.X, BallRadius, FieldW - BallRadius), FMath::Max(Pos.Y, BallRadius));
+	B.Radius = Settings.BallRadius;
+	B.Pos = FVector2D(FMath::Clamp(Pos.X, Settings.BallRadius, FieldW - Settings.BallRadius), FMath::Max(Pos.Y, Settings.BallRadius));
 	B.Vel = SafeVel;
 	Balls.Add(B);
+}
+
+bool FRacketSim::RemoveBall()
+{
+	if (Balls.Num() <= FMath::Max(1, Settings.MinBalls))
+	{
+		return false;
+	}
+	for (int32 i = Balls.Num() - 1; i >= 0; --i)
+	{
+		if (!Balls[i].bScored)
+		{
+			Balls.RemoveAt(i);
+			return true;
+		}
+	}
+	Balls.RemoveAt(Balls.Num() - 1);
+	return true;
 }
 
 void FRacketSim::Step(double Dt, double Drive)
 {
 	Time += Dt;
-	StepMembrane(Dt, std::isfinite(Drive) ? Drive : 0.0);
+	double SafeDrive = std::isfinite(Drive) ? Drive : 0.0;
+
+	// Auto-bump (optional): a ball sitting still on a silent diaphragm gets a short automatic push, as if
+	// there had been a sound, so the game never stalls waiting for noise.
+	if (Settings.AutoBump)
+	{
+		if (BumpTimer > 0.0)
+		{
+			BumpTimer -= Dt;
+			SafeDrive = FMath::Max(SafeDrive, BumpStrength);
+		}
+		else
+		{
+			bool bStuck = false;
+			for (FRacketBall& B : Balls)
+			{
+				if (B.bOnMembrane && !B.bScored && B.Vel.SizeSquared() < 30.0 * 30.0) { B.MembraneRestTime += Dt; }
+				else { B.MembraneRestTime = 0.0; }
+				bStuck = bStuck || B.MembraneRestTime >= Settings.AutoBumpSeconds;
+			}
+			if (bStuck)
+			{
+				BumpTimer = 0.25;
+				BumpStrength = Rand(0.55, 0.95);
+				for (FRacketBall& B : Balls) { B.MembraneRestTime = 0.0; }
+			}
+		}
+	}
+	StepMembrane(Dt, SafeDrive);
+	StepFlippers(Dt, SafeDrive);
 	for (FRacketBall& B : Balls)
 	{
 		StepBall(B, Dt);
@@ -235,7 +374,7 @@ void FRacketSim::Step(double Dt, double Drive)
 		if (Balls[i].bScored)
 		{
 			Balls[i].ScoredAge += Dt;
-			if (Balls[i].ScoredAge >= CaughtLifetime)
+			if (Balls[i].ScoredAge >= Settings.CaughtSeconds)
 			{
 				Balls.RemoveAt(i);
 				++Replacements;
@@ -259,13 +398,35 @@ void FRacketSim::Step(double Dt, double Drive)
 	}
 }
 
+// Each flipper swings up while the drive is above its own threshold (with hysteresis so it doesn't chatter),
+// and relaxes back down more slowly. Its tip velocity is handed to the ball on contact.
+void FRacketSim::StepFlippers(double Dt, double Drive)
+{
+	for (FRacketFlipper& F : Flippers)
+	{
+		if (!F.bActive && Drive > F.Threshold)
+		{
+			F.bActive = true;
+		}
+		else if (F.bActive && Drive < F.Threshold * 0.6)
+		{
+			F.bActive = false;
+		}
+		const double Target = F.bActive ? F.FlipAngle : F.RestAngle;
+		const double MaxMove = (F.bActive ? Settings.FlipperSpeed : Settings.FlipperReturnSpeed) * Dt;
+		const double Move = FMath::Clamp(Target - F.Angle, -MaxMove, MaxMove);
+		F.Angle += Move;
+		F.AngVel = Move / Dt;
+	}
+}
+
 void FRacketSim::StepMembrane(double Dt, double Drive)
 {
 	DriveHist[HistHead] = FMath::Clamp(Drive, -1.0, 1.0);
 	HistHead = (HistHead + 1) % HistLen;
 
-	const double W2 = MembraneOmega * MembraneOmega;
-	const double Damp = 2.0 * MembraneZeta * MembraneOmega;
+	const double W2 = Settings.DiaphragmOmega() * Settings.DiaphragmOmega();
+	const double Damp = 2.0 * Settings.DiaphragmDamping * Settings.DiaphragmOmega();
 
 	for (int32 i = 0; i < MembraneNodes; ++i)
 	{
@@ -276,10 +437,10 @@ void FRacketSim::StepMembrane(double Dt, double Drive)
 			continue;
 		}
 		const int32 Idx = ((HistHead - 1 - DelaySteps[i]) % HistLen + HistLen) % HistLen;
-		const double Target = Shape[i] * DriveHist[Idx] * MembraneMaxDisp;
+		const double Target = Shape[i] * DriveHist[Idx] * Settings.DiaphragmMaxFlex;
 		const double Acc = W2 * (Target - MemY[i]) - Damp * MemV[i];
-		MemV[i] = FMath::Clamp(MemV[i] + Acc * Dt, -MembraneMaxSpeed, MembraneMaxSpeed);
-		MemY[i] = FMath::Clamp(MemY[i] + MemV[i] * Dt, -MembraneMaxDisp * 1.2, MembraneMaxDisp * 1.2);
+		MemV[i] = FMath::Clamp(MemV[i] + Acc * Dt, -Settings.DiaphragmMaxSpeed, Settings.DiaphragmMaxSpeed);
+		MemY[i] = FMath::Clamp(MemY[i] + MemV[i] * Dt, -Settings.DiaphragmMaxFlex * 1.2, Settings.DiaphragmMaxFlex * 1.2);
 	}
 }
 
@@ -295,12 +456,12 @@ void FRacketSim::StepBall(FRacketBall& B, double Dt)
 	}
 	B.bOnMembrane = false;
 
-	B.Vel.Y += Gravity * Dt;
-	B.Vel *= (1.0 - AirDrag * Dt);
+	B.Vel.Y += Settings.Gravity * Dt;
+	B.Vel *= (1.0 - Settings.AirDrag * Dt);
 	const double Speed = B.Vel.Size();
-	if (Speed > MaxBallSpeed)
+	if (Speed > Settings.MaxBallSpeed)
 	{
-		B.Vel *= MaxBallSpeed / Speed;
+		B.Vel *= Settings.MaxBallSpeed / Speed;
 	}
 	B.Pos += B.Vel * Dt;
 
@@ -308,17 +469,17 @@ void FRacketSim::StepBall(FRacketBall& B, double Dt)
 	if (B.Pos.X < B.Radius)
 	{
 		B.Pos.X = B.Radius;
-		if (B.Vel.X < 0.0) { B.Vel.X *= -WallRestitution; }
+		if (B.Vel.X < 0.0) { B.Vel.X *= -Settings.WallBounce; }
 	}
 	else if (B.Pos.X > FieldW - B.Radius)
 	{
 		B.Pos.X = FieldW - B.Radius;
-		if (B.Vel.X > 0.0) { B.Vel.X *= -WallRestitution; }
+		if (B.Vel.X > 0.0) { B.Vel.X *= -Settings.WallBounce; }
 	}
 	if (B.Pos.Y < B.Radius)
 	{
 		B.Pos.Y = B.Radius;
-		if (B.Vel.Y < 0.0) { B.Vel.Y *= -WallRestitution; }
+		if (B.Vel.Y < 0.0) { B.Vel.Y *= -Settings.WallBounce; }
 	}
 
 	// Pins
@@ -335,10 +496,22 @@ void FRacketSim::StepBall(FRacketBall& B, double Dt)
 			const double Vn = FVector2D::DotProduct(B.Vel, N);
 			if (Vn < 0.0)
 			{
-				B.Vel -= N * ((1.0 + PinRestitution) * Vn);
+				B.Vel -= N * ((1.0 + Settings.PinBounce) * Vn);
 				// Tiny sideways jitter so a ball can never balance on a pin top.
 				B.Vel += FVector2D(-N.Y, N.X) * Rand(-10.0, 10.0);
 				P.Flash = 1.0;
+			}
+		}
+	}
+
+	// Flippers: thick moving segments (a caught ball is inert and ignores them).
+	if (!B.bScored)
+	{
+		for (const FRacketFlipper& F : Flippers)
+		{
+			if (FVector2D::DistSquared(B.Pos, F.Pivot) < FMath::Square(F.SweepRadius() + B.Radius + 2.0))
+			{
+				CollideSegment(B, F.Pivot, F.Tip(), F.HalfThick, Settings.FlipperBounce, FVector2D::ZeroVector, F.TipVelocity());
 			}
 		}
 	}
@@ -357,7 +530,7 @@ void FRacketSim::StepBall(FRacketBall& B, double Dt)
 		for (int32 i = 1; i <= FRacketCup::ArcSegments; ++i)
 		{
 			const FVector2D Next = C.ArcPoint(i);
-			CollideSegment(B, Prev, Next, HT, CupRestitution, Zero, Zero);
+			CollideSegment(B, Prev, Next, HT, Settings.CupBounce, Zero, Zero);
 			Prev = Next;
 		}
 	}
@@ -375,7 +548,7 @@ void FRacketSim::StepBall(FRacketBall& B, double Dt)
 			const FVector2D C((i + 1) * Dx, MembraneY - MemY[i + 1]);
 			const FVector2D VA(0.0, -MemV[i]);
 			const FVector2D VC(0.0, -MemV[i + 1]);
-			if (CollideSegment(B, A, C, 3.0, MembraneRestitution, VA, VC))
+			if (CollideSegment(B, A, C, 3.0, Settings.DiaphragmBounce, VA, VC))
 			{
 				B.bOnMembrane = true;
 			}
@@ -393,7 +566,7 @@ void FRacketSim::StepBall(FRacketBall& B, double Dt)
 	// invisible floor just above the diaphragm's highest possible flex (so it is never touched by it).
 	if (B.bScored)
 	{
-		const double Floor = MembraneY - MembraneMaxDisp * 1.2 - 3.0 - B.Radius;
+		const double Floor = MembraneY - Settings.DiaphragmMaxFlex * 1.2 - 3.0 - B.Radius;
 		if (B.Pos.Y > Floor)
 		{
 			B.Pos.Y = Floor;
@@ -417,10 +590,10 @@ void FRacketSim::StepBall(FRacketBall& B, double Dt)
 	}
 	if (InCup != INDEX_NONE)
 	{
-		B.Vel *= FMath::Max(0.0, 1.0 - CupDamping * Dt);
+		B.Vel *= FMath::Max(0.0, 1.0 - Settings.CupDamping * Dt);
 		if (!B.bScored)
 		{
-			if (B.Vel.SizeSquared() < CupSettleSpeed * CupSettleSpeed)
+			if (B.Vel.SizeSquared() < Settings.SettleSpeed * Settings.SettleSpeed)
 			{
 				B.SettleTimer += Dt;
 			}
@@ -428,7 +601,7 @@ void FRacketSim::StepBall(FRacketBall& B, double Dt)
 			{
 				B.SettleTimer = 0.0;
 			}
-			if (B.SettleTimer >= CupSettleTime)
+			if (B.SettleTimer >= Settings.SettleSeconds)
 			{
 				FRacketCup& C = Cups[InCup];
 				Score += C.Score;
@@ -492,7 +665,7 @@ void FRacketSim::CollideBalls()
 			const double Vn = FVector2D::DotProduct(B.Vel - A.Vel, N);
 			if (Vn < 0.0)
 			{
-				const double Imp = -(1.0 + BallRestitution) * Vn * 0.5;
+				const double Imp = -(1.0 + Settings.BallBounce) * Vn * 0.5;
 				A.Vel -= N * Imp;
 				B.Vel += N * Imp;
 			}

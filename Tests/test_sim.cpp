@@ -58,16 +58,24 @@ namespace
 
 // ---------------------------------------------------------------- layout generation
 
-TEST(Generate_BuildsSixCupsManyPinsAndOneBall)
+TEST(Generate_BuildsSixCupsManyPinsAndEightBalls)
 {
 	for (int Seed = 1; Seed <= 40; ++Seed)
 	{
 		FRacketSim S;
 		S.Generate(Seed);
 		CHECK_EQ(S.Cups.Num(), 6);
-		CHECK(S.Pins.Num() > 40);
-		CHECK_EQ(S.Balls.Num(), 1);
+		CHECK(S.Pins.Num() > 25);
+		CHECK_EQ(S.Balls.Num(), 8); // the game starts with 8 balls
 		CHECK_EQ(S.Score, 0);
+		for (int32 i = 0; i < S.Balls.Num(); ++i)
+		{
+			CHECK(S.Balls[i].Pos.Y < 100.0);
+			for (int32 j = i + 1; j < S.Balls.Num(); ++j)
+			{
+				CHECK(FVector2D::DistSquared(S.Balls[i].Pos, S.Balls[j].Pos) >= FMath::Square(2.0 * BallRadius)); // none overlap
+			}
+		}
 	}
 }
 
@@ -136,7 +144,7 @@ TEST(Generate_PinsKeepAFullBallGapFromWallsCupsEachOtherAndTheDiaphragm)
 	{
 		FRacketSim S;
 		S.Generate(Seed);
-		CHECK(S.Pins.Num() > 40);
+		CHECK(S.Pins.Num() > 25);
 		double HighestRim = 1e9; // smallest TopY = the highest cup
 		for (const FRacketCup& C : S.Cups) { HighestRim = FMath::Min(HighestRim, C.TopY - C.Wall * 0.5); }
 		for (int32 i = 0; i < S.Pins.Num(); ++i)
@@ -153,6 +161,10 @@ TEST(Generate_PinsKeepAFullBallGapFromWallsCupsEachOtherAndTheDiaphragm)
 				const double H = C.Wall * 0.5;
 				const double Gap = RectGap(P.X, P.Y, P.X, P.Y, C.Left() - H, C.TopY - H, C.Right() + H, C.Bottom() + H) - R;
 				CHECK(Gap >= MinGap - 1e-9);
+			}
+			for (const FRacketFlipper& F : S.Flippers)
+			{
+				CHECK(FMath::Sqrt(FVector2D::DistSquared(P, F.Pivot)) - F.SweepRadius() - R >= MinGap - 1e-9);
 			}
 			for (int32 j = i + 1; j < S.Pins.Num(); ++j)
 			{
@@ -192,7 +204,7 @@ TEST(Generate_ResetsScorePopupsMembraneAndBalls)
 	S.Generate(6);
 	CHECK_EQ(S.Score, 0);
 	CHECK_EQ(S.Popups.Num(), 0);
-	CHECK_EQ(S.Balls.Num(), 1);
+	CHECK_EQ(S.Balls.Num(), 8);
 	for (int32 i = 0; i < MembraneNodes; ++i)
 	{
 		CHECK_NEAR(S.MemY[i], 0.0, 1e-12);
@@ -205,11 +217,12 @@ TEST(Generate_ResetsScorePopupsMembraneAndBalls)
 TEST(SpawnBallAtTop_StartsNearTopWithinTheField)
 {
 	FRacketSim S;
-	S.Generate(1);
+	ClearArena(S);
 	for (int i = 0; i < 5; ++i)
 	{
 		S.SpawnBallAtTop();
 	}
+	CHECK_EQ(S.Balls.Num(), 5);
 	for (const FRacketBall& B : S.Balls)
 	{
 		CHECK_NEAR(B.Pos.Y, 26.0, 1e-9);
@@ -232,11 +245,12 @@ TEST(SpawnBall_CapsAtMaxBallsDroppingTheOldest)
 {
 	FRacketSim S;
 	ClearArena(S);
+	S.Settings.MaxBalls = 10;
 	for (int i = 0; i < 15; ++i)
 	{
 		S.SpawnBall(FVector2D(20.0 + i * 50.0, 100.0), FVector2D::ZeroVector);
 	}
-	CHECK_EQ(S.Balls.Num(), MaxBalls);
+	CHECK_EQ(S.Balls.Num(), 10);
 	CHECK_NEAR(S.Balls[0].Pos.X, 20.0 + 5 * 50.0, 1e-9); // balls 0..4 were dropped
 }
 
@@ -729,4 +743,376 @@ TEST(Security_CorruptBallStateSelfHeals)
 	CHECK(S.Balls[0].Pos.Y < 100.0); // put back at the top
 	Run(S, 1.0);
 	CHECK(AllFinite(S));
+}
+
+// ---------------------------------------------------------------- flippers
+
+namespace
+{
+	FRacketFlipper MakeFlipper(double X, double Y, double Length, double Side, double Threshold)
+	{
+		FRacketFlipper F;
+		F.Pivot = FVector2D(X, Y);
+		F.Length = Length;
+		F.Side = Side;
+		F.Threshold = Threshold;
+		return F;
+	}
+}
+
+TEST(Flippers_AreGeneratedByDefaultAndCanBeOmitted)
+{
+	for (int Seed = 1; Seed <= 40; ++Seed)
+	{
+		FRacketSim S;
+		S.Generate(Seed);
+		CHECK_EQ(S.Flippers.Num(), S.Settings.FlipperCount);
+	}
+	FRacketSettings Off;
+	Off.FlippersEnabled = false;
+	FRacketSim S;
+	S.ApplySettings(Off);
+	S.Generate(3);
+	CHECK_EQ(S.Flippers.Num(), 0);
+
+	FRacketSettings Zero;
+	Zero.FlipperCount = 0;
+	S.ApplySettings(Zero);
+	S.Generate(3);
+	CHECK_EQ(S.Flippers.Num(), 0);
+}
+
+TEST(Flippers_KeepAFullBallGapFromEverythingFixed)
+{
+	for (int Seed = 1; Seed <= 200; ++Seed)
+	{
+		FRacketSim S;
+		S.Generate(Seed);
+		for (int32 i = 0; i < S.Flippers.Num(); ++i)
+		{
+			const FRacketFlipper& F = S.Flippers[i];
+			const double Sweep = F.SweepRadius();
+			CHECK(F.Length >= S.Settings.FlipperMinLength - 1e-9 && F.Length <= S.Settings.FlipperMaxLength + 1e-9);
+			CHECK(F.Pivot.X - Sweep >= MinGap - 1e-9);
+			CHECK(FieldW - (F.Pivot.X + Sweep) >= MinGap - 1e-9);
+			CHECK(F.Pivot.Y - Sweep >= 90.0 - 1e-9);
+			CHECK(MembraneTopMost - (F.Pivot.Y + Sweep) >= MinGap - 1e-9);
+			for (const FRacketCup& C : S.Cups)
+			{
+				const double H = C.Wall * 0.5;
+				CHECK(RectGap(F.Pivot.X, F.Pivot.Y, F.Pivot.X, F.Pivot.Y, C.Left() - H, C.TopY - H, C.Right() + H, C.Bottom() + H) - Sweep >= MinGap - 1e-9);
+			}
+			for (int32 j = i + 1; j < S.Flippers.Num(); ++j)
+			{
+				const FRacketFlipper& O = S.Flippers[j];
+				CHECK(FMath::Sqrt(FVector2D::DistSquared(F.Pivot, O.Pivot)) - Sweep - O.SweepRadius() >= MinGap - 1e-9);
+			}
+		}
+	}
+}
+
+TEST(Flippers_RaiseOnLoudSoundAndRelaxWhenQuiet)
+{
+	FRacketSim S;
+	ClearArena(S);
+	S.Flippers.Add(MakeFlipper(400.0, 500.0, 40.0, 1.0, 0.3));
+	const double Rest = S.Flippers[0].RestAngle;
+	const double Up = S.Flippers[0].FlipAngle;
+
+	Run(S, 0.5, 0.1); // below the threshold: nothing happens
+	CHECK(!S.Flippers[0].bActive);
+	CHECK_NEAR(S.Flippers[0].Angle, Rest, 1e-9);
+
+	Run(S, 0.5, 0.9); // loud: swings all the way up
+	CHECK(S.Flippers[0].bActive);
+	CHECK_NEAR(S.Flippers[0].Angle, Up, 1e-9);
+	CHECK(S.Flippers[0].Tip().Y < S.Flippers[0].Pivot.Y); // tip is above the pivot
+
+	Run(S, 0.1, 0.2); // between 0.6*threshold and threshold: stays up (hysteresis)
+	CHECK(S.Flippers[0].bActive);
+
+	Run(S, 1.0, 0.0); // quiet: relaxes back down
+	CHECK(!S.Flippers[0].bActive);
+	CHECK_NEAR(S.Flippers[0].Angle, Rest, 1e-9);
+	CHECK(S.Flippers[0].Tip().Y > S.Flippers[0].Pivot.Y);
+}
+
+TEST(Flippers_MirroredFlipperPointsTheOtherWay)
+{
+	FRacketFlipper L = MakeFlipper(400.0, 500.0, 40.0, 1.0, 0.3);
+	FRacketFlipper R = MakeFlipper(400.0, 500.0, 40.0, -1.0, 0.3);
+	CHECK(L.Tip().X > 400.0);
+	CHECK(R.Tip().X < 400.0);
+	CHECK_NEAR(L.Tip().Y, R.Tip().Y, 1e-9);
+	CHECK_NEAR(L.Tip().X - 400.0, 400.0 - R.Tip().X, 1e-9);
+}
+
+TEST(Flippers_AFlipKicksABallUpward)
+{
+	FRacketSim S;
+	ClearArena(S);
+	S.Flippers.Add(MakeFlipper(400.0, 500.0, 60.0, 1.0, 0.3));
+	const FRacketFlipper& F = S.Flippers[0];
+	// A ball sitting on the resting flipper, 60% of the way along it.
+	const FVector2D Dir(std::cos(F.RestAngle), std::sin(F.RestAngle));
+	const FVector2D Up(Dir.Y, -Dir.X);
+	S.SpawnBall(F.Pivot + Dir * (F.Length * 0.6) + Up * (BallRadius + F.HalfThick + 0.5), FVector2D::ZeroVector);
+
+	double MinVy = 0.0;
+	for (int i = 0; i < static_cast<int>(0.3 * StepRate); ++i)
+	{
+		S.Step(Dt, 1.0);
+		MinVy = FMath::Min(MinVy, S.Balls[0].Vel.Y);
+	}
+	CHECK(MinVy < -150.0);
+	CHECK(AllFinite(S));
+}
+
+TEST(Flippers_AreSolidWhileTheSoundIsQuiet)
+{
+	// A resting flipper deflects a falling ball sideways; the ball never passes through it.
+	FRacketSim S;
+	ClearArena(S);
+	S.Flippers.Add(MakeFlipper(400.0, 500.0, 60.0, 1.0, 0.3));
+	S.SpawnBall(FVector2D(430.0, 400.0), FVector2D::ZeroVector);
+	bool bTouched = false;
+	for (int i = 0; i < static_cast<int>(0.6 * StepRate); ++i)
+	{
+		S.Step(Dt, 0.0);
+		const FRacketFlipper& F = S.Flippers[0];
+		const FVector2D A = F.Pivot, B = F.Tip(), P = S.Balls[0].Pos;
+		const FVector2D AB = B - A;
+		const double T = FMath::Clamp(FVector2D::DotProduct(P - A, AB) / AB.SizeSquared(), 0.0, 1.0);
+		const double D = (P - (A + AB * T)).Size();
+		CHECK(D >= BallRadius + F.HalfThick - 1e-6);
+		bTouched = bTouched || D < BallRadius + F.HalfThick + 1.0;
+	}
+	CHECK(bTouched);
+}
+
+TEST(Flippers_CaughtBallsIgnoreThem)
+{
+	FRacketSim S;
+	ClearArena(S);
+	S.Flippers.Add(MakeFlipper(400.0, 500.0, 60.0, 1.0, 0.3));
+	S.SpawnBall(FVector2D(430.0, 480.0), FVector2D::ZeroVector);
+	S.Balls[0].bScored = true;
+	Run(S, 0.2, 1.0);
+	CHECK(S.Balls[0].Vel.Y >= 0.0); // falls straight through the swinging flipper's area, untouched
+}
+
+TEST(Flippers_PerFlipperThresholdsVaryAroundTheConfiguredValue)
+{
+	FRacketSim S;
+	S.Generate(11);
+	bool bDifferent = false;
+	for (const FRacketFlipper& F : S.Flippers)
+	{
+		CHECK(F.Threshold >= S.Settings.FlipperThreshold * 0.7 - 1e-9);
+		CHECK(F.Threshold <= S.Settings.FlipperThreshold * 1.3 + 1e-9);
+		bDifferent = bDifferent || F.Threshold != S.Flippers[0].Threshold;
+	}
+	CHECK(bDifferent);
+}
+
+// ---------------------------------------------------------------- settings reach the simulation
+
+TEST(Settings_GravityAndBallSizeAreHonoured)
+{
+	FRacketSettings St;
+	St.Gravity = 0.0;
+	St.AirDrag = 0.0;
+	St.BallRadius = 20.0;
+	FRacketSim S;
+	S.ApplySettings(St);
+	ClearArena(S);
+	S.SpawnBall(FVector2D(400.0, 300.0), FVector2D::ZeroVector);
+	CHECK_NEAR(S.Balls[0].Radius, 20.0, 1e-12);
+	Run(S, 0.5);
+	CHECK_NEAR(S.Balls[0].Pos.Y, 300.0, 1e-6); // weightless: it does not fall
+}
+
+TEST(Settings_CupScoresDefineTheCups)
+{
+	FRacketSettings St;
+	St.CupScores = { 5, 500, 50 };
+	FRacketSim S;
+	S.ApplySettings(St);
+	S.Generate(4);
+	CHECK_EQ(S.Cups.Num(), 3);
+	CHECK_EQ(S.Cups[0].Score, 500); // narrowest cup scores the most
+	CHECK_EQ(S.Cups[1].Score, 50);
+	CHECK_EQ(S.Cups[2].Score, 5);
+	CHECK(S.Cups[0].Width < S.Cups[1].Width && S.Cups[1].Width < S.Cups[2].Width);
+}
+
+TEST(Settings_PinCountStartingBallsAndMaxBalls)
+{
+	FRacketSettings St;
+	St.PinCount = 0;
+	St.StartingBalls = 3;
+	St.MaxBalls = 3;
+	FRacketSim S;
+	S.ApplySettings(St);
+	S.Generate(9);
+	CHECK_EQ(S.Pins.Num(), 0);
+	CHECK_EQ(S.Balls.Num(), 3);
+	S.SpawnBallAtTop();
+	CHECK_EQ(S.Balls.Num(), 3); // capped
+	St.PinCount = 20;
+	S.ApplySettings(St);
+	S.Generate(9);
+	CHECK(S.Pins.Num() <= 20 && S.Pins.Num() > 5);
+}
+
+TEST(Settings_CaughtSecondsAndSettleTimeAreHonoured)
+{
+	FRacketSettings St;
+	St.CaughtSeconds = 0.2;
+	St.SettleSeconds = 0.1;
+	FRacketSim S;
+	S.ApplySettings(St);
+	ClearArena(S);
+	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 50));
+	S.SpawnBall(FVector2D(400.0, 600.0 + 45.0 - 3.0 - BallRadius), FVector2D::ZeroVector);
+	Run(S, 0.25);
+	CHECK_EQ(S.Score, 50);
+	Run(S, 0.3);
+	CHECK(!S.Balls[0].bScored); // already vanished and replaced
+}
+
+TEST(Settings_StrongerDiaphragmLaunchesHarder)
+{
+	double Peak[2] = { 0.0, 0.0 };
+	for (int k = 0; k < 2; ++k)
+	{
+		FRacketSettings St;
+		St.DiaphragmMaxSpeed = k == 0 ? 200.0 : 1200.0;
+		FRacketSim S;
+		S.ApplySettings(St);
+		ClearArena(S);
+		S.SpawnBall(FVector2D(400.0, MembraneY - 40.0), FVector2D::ZeroVector);
+		for (int i = 0; i < static_cast<int>(0.4 * StepRate); ++i)
+		{
+			S.Step(Dt, 1.0);
+			Peak[k] = FMath::Max(Peak[k], -S.Balls[0].Vel.Y);
+		}
+	}
+	CHECK(Peak[1] > Peak[0]);
+}
+
+// ---------------------------------------------------------------- ball count limits
+
+TEST(Balls_DefaultLimitsAreOneAndOneHundred)
+{
+	FRacketSettings D;
+	CHECK_EQ(D.MinBalls, 1);
+	CHECK_EQ(D.MaxBalls, 100);
+	CHECK_EQ(D.StartingBalls, 8);
+	CHECK_EQ(MaxBalls, 100);
+}
+
+TEST(Balls_RemoveBallStopsAtTheMinimum)
+{
+	FRacketSim S;
+	S.Generate(2);
+	CHECK_EQ(S.Balls.Num(), 8);
+	for (int i = 0; i < 7; ++i) { CHECK(S.RemoveBall()); }
+	CHECK_EQ(S.Balls.Num(), 1);
+	CHECK(!S.RemoveBall());
+	CHECK_EQ(S.Balls.Num(), 1);
+
+	S.Settings.MinBalls = 3;
+	for (int i = 0; i < 5; ++i) { S.SpawnBallAtTop(); }
+	while (S.RemoveBall()) {}
+	CHECK_EQ(S.Balls.Num(), 3);
+}
+
+TEST(Balls_RemoveBallTakesTheNewestFreeBallAndKeepsCaughtOnesLast)
+{
+	FRacketSim S;
+	ClearArena(S);
+	S.SpawnBall(FVector2D(100.0, 100.0), FVector2D::ZeroVector);
+	S.SpawnBall(FVector2D(200.0, 100.0), FVector2D::ZeroVector);
+	S.SpawnBall(FVector2D(300.0, 100.0), FVector2D::ZeroVector);
+	S.Balls[2].bScored = true;
+	CHECK(S.RemoveBall());
+	CHECK_EQ(S.Balls.Num(), 2);
+	CHECK_NEAR(S.Balls[0].Pos.X, 100.0, 1e-9);
+	CHECK_NEAR(S.Balls[1].Pos.X, 300.0, 1e-9);
+	CHECK(S.Balls[1].bScored); // the newest FREE ball went; the caught one stayed
+}
+
+TEST(Balls_HundredBallsStayStableAndInBounds)
+{
+	FRacketSettings St;
+	St.StartingBalls = 100;
+	FRacketSim S;
+	S.ApplySettings(St);
+	S.Generate(5);
+	CHECK_EQ(S.Balls.Num(), 100);
+	Run(S, 3.0, 0.5);
+	CHECK(AllFinite(S));
+	CHECK_EQ(S.Balls.Num(), 100);
+}
+
+// ---------------------------------------------------------------- auto-bump
+
+TEST(AutoBump_DoesNothingWhenDisabled)
+{
+	FRacketSim S;
+	ClearArena(S);
+	S.SpawnBall(FVector2D(400.0, MembraneY - 30.0), FVector2D::ZeroVector);
+	Run(S, 1.0); // let it land and settle
+	double MinVy = 0.0;
+	for (int i = 0; i < static_cast<int>(5.0 * StepRate); ++i)
+	{
+		S.Step(Dt, 0.0);
+		MinVy = FMath::Min(MinVy, S.Balls[0].Vel.Y);
+	}
+	CHECK(MinVy > -50.0); // rests on the silent diaphragm forever
+}
+
+TEST(AutoBump_PushesABallRestingOnASilentDiaphragm)
+{
+	FRacketSettings St;
+	St.AutoBump = true;
+	St.AutoBumpSeconds = 2.0;
+	FRacketSim S;
+	S.ApplySettings(St);
+	ClearArena(S);
+	S.SpawnBall(FVector2D(400.0, MembraneY - 30.0), FVector2D::ZeroVector);
+
+	Run(S, 0.8); // lands and comes to rest
+	double MinVyEarly = 0.0;
+	for (int i = 0; i < static_cast<int>(1.0 * StepRate); ++i)
+	{
+		S.Step(Dt, 0.0);
+		MinVyEarly = FMath::Min(MinVyEarly, S.Balls[0].Vel.Y);
+	}
+	CHECK(MinVyEarly > -50.0); // not yet: it has not rested long enough
+
+	double MinVy = 0.0;
+	for (int i = 0; i < static_cast<int>(2.5 * StepRate); ++i)
+	{
+		S.Step(Dt, 0.0);
+		MinVy = FMath::Min(MinVy, S.Balls[0].Vel.Y);
+	}
+	CHECK(MinVy < -150.0); // bumped upward
+	CHECK(AllFinite(S));
+}
+
+TEST(AutoBump_IgnoresBallsNotRestingOnTheDiaphragm)
+{
+	FRacketSettings St;
+	St.AutoBump = true;
+	St.AutoBumpSeconds = 0.5;
+	FRacketSim S;
+	S.ApplySettings(St);
+	ClearArena(S);
+	S.Cups.Add(MakeCup(400.0, 600.0, 90.0, 50));
+	S.SpawnBall(FVector2D(400.0, 600.0 + 45.0 - 3.0 - BallRadius), FVector2D::ZeroVector); // sitting in a cup
+	Run(S, 0.45); // settles and scores, then is caught
+	CHECK_EQ(S.Score, 50);
+	CHECK(S.BumpTimer <= 0.0);
 }
