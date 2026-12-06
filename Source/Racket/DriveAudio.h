@@ -14,7 +14,7 @@ struct FDriveSample
 
 namespace RacketAudio
 {
-	/** Drive samples per second. Must equal PachinkoConfig::StepRate (one per physics step). */
+	/** Drive samples per second. Must equal RacketConfig::StepRate (one per physics step). */
 	constexpr int32 DriveRate = 480;
 
 	/** RMS at or below this is treated as silence. */
@@ -27,18 +27,43 @@ namespace RacketAudio
 	 */
 	inline double MapDrive(const FDriveSample& S, double Sensitivity, double Gate = NoiseGate)
 	{
-		if (S.Rms <= Gate)
+		// `!(x > y)` rather than `x <= y` so a NaN sample counts as silence instead of slipping through.
+		if (!(S.Rms > Gate) || !std::isfinite(Sensitivity))
 		{
 			return 0.0;
 		}
 		const double Loud = S.Rms - Gate;
-		return std::tanh(Sensitivity * (0.7 * S.Avg + 0.9 * Loud));
+		const double Drive = std::tanh(Sensitivity * (0.7 * S.Avg + 0.9 * Loud));
+		return std::isfinite(Drive) ? Drive : 0.0;
 	}
 
 	/** Fake "sound" used while SPACE is held: a pulsing thump, always >= -0.3. */
 	inline double SynthDrive(double Phase)
 	{
 		return 0.35 + 0.65 * std::sin(Phase);
+	}
+
+	/**
+	 * Combines the two drive sources into the final membrane drive in [-1, 1].
+	 * The microphone only counts when it is running and not muted; the SPACE simulator always counts.
+	 */
+	inline double ComposeDrive(bool bMicActive, const FDriveSample& Sample, double Sensitivity,
+		bool bSimulate, double SynthPhase)
+	{
+		double Drive = 0.0;
+		if (bMicActive)
+		{
+			Drive += MapDrive(Sample, Sensitivity);
+		}
+		if (bSimulate)
+		{
+			Drive += SynthDrive(SynthPhase);
+		}
+		if (!std::isfinite(Drive))
+		{
+			return 0.0;
+		}
+		return Drive < -1.0 ? -1.0 : (Drive > 1.0 ? 1.0 : Drive);
 	}
 }
 
@@ -55,6 +80,11 @@ public:
 		if (SampleRate <= 0)
 		{
 			return false;
+		}
+		// Audio drivers occasionally hand back NaN/Inf on errors; never let that into the sums.
+		if (!std::isfinite(Mono))
+		{
+			Mono = 0.0;
 		}
 		const double WindowSize = static_cast<double>(SampleRate) / RacketAudio::DriveRate;
 

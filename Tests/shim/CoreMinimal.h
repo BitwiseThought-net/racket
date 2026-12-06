@@ -1,5 +1,5 @@
 // Minimal stand-in for Unreal's CoreMinimal.h, providing only the types the engine-independent
-// sources (PachinkoSim, DriveAudio) use. It exists so the unit tests build with a plain C++17
+// sources (RacketSim, DriveAudio) use. It exists so the unit tests build with a plain C++17
 // compiler on Windows and Linux, with no Unreal Engine installation. It is NOT used by the game.
 #pragma once
 

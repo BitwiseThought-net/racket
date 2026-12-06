@@ -118,6 +118,42 @@ class CoverageReport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, redirect_stderr(io.StringIO()):
             self.assertEqual(coverage_report.main(["--build-dir", d, "--source-root", d]), 2)
 
+class LinuxScreensaverDaemon(unittest.TestCase):
+    """Runs the real daemon script against a fake game and a fake idle-time source."""
+    DAEMON = os.path.join(os.path.dirname(__file__), "..", "..", "screensaver", "linux", "racket-screensaver.sh")
+
+    def run_daemon(self, idle_ms, timeout=300):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "args.txt")
+            game = write(d, "game.sh", '#!/bin/sh\necho "$@" >> "%s"\nsleep 3\n' % log)
+            os.chmod(game, 0o755)
+            env = dict(os.environ, RACKET_IDLE_CMD="echo %d" % idle_ms)
+            env.pop("XDG_SESSION_ID", None)
+            subprocess.run(["bash", self.DAEMON, "--game", game, "--timeout", str(timeout),
+                            "--poll", "1", "--max-loops", "1"], env=env, check=True, timeout=30)
+            return open(log).read() if os.path.exists(log) else None
+
+    def test_starts_the_game_fullscreen_in_screensaver_mode_when_idle(self):
+        args = self.run_daemon(idle_ms=400000)
+        self.assertIsNotNone(args)
+        self.assertIn("-screensaver", args)
+        self.assertIn("-fullscreen", args)
+
+    def test_does_nothing_while_the_user_is_active(self):
+        self.assertIsNone(self.run_daemon(idle_ms=1000))
+
+    def test_exact_threshold_counts_as_idle(self):
+        self.assertIsNotNone(self.run_daemon(idle_ms=300000))
+
+    def test_rejects_bad_arguments(self):
+        import subprocess
+        r = subprocess.run(["bash", self.DAEMON, "--timeout", "abc", "--game", "/bin/true"],
+                           capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        r = subprocess.run(["bash", self.DAEMON, "--bogus"], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,7 @@
 // Tests for the audio -> diaphragm-drive logic (DriveAudio.h).
 #include "TestFramework.h"
 #include "DriveAudio.h"
-#include "PachinkoSim.h"
+#include "RacketSim.h"
 
 using namespace RacketAudio;
 
@@ -165,5 +165,59 @@ TEST(SynthDrive_StaysWithinItsDocumentedRange)
 
 TEST(Constants_AudioDriveRateMatchesPhysicsStepRate)
 {
-	CHECK_EQ(DriveRate, static_cast<int32>(PachinkoConfig::StepRate));
+	CHECK_EQ(DriveRate, static_cast<int32>(RacketConfig::StepRate));
+}
+
+// ---------------------------------------------------------------- hostile / malformed input
+
+TEST(Security_AccumulatorTreatsNonFiniteSamplesAsSilence)
+{
+	FDriveAccumulator A;
+	FDriveSample S;
+	const double Bad[] = { std::nan(""), HUGE_VAL, -HUGE_VAL };
+	for (int i = 0; i < 99; ++i) { A.Push(Bad[i % 3], 48000, S); }
+	CHECK(A.Push(Bad[0], 48000, S));
+	CHECK(std::isfinite(S.Avg) && std::isfinite(S.Rms));
+	CHECK_NEAR(S.Avg, 0.0, 1e-12);
+	CHECK_NEAR(S.Rms, 0.0, 1e-12);
+}
+
+TEST(Security_MapDriveGivesZeroForNonFiniteInput)
+{
+	const float NaN = std::nanf("");
+	CHECK_NEAR(MapDrive(FDriveSample{ NaN, NaN }, 12.0), 0.0, 1e-12);
+	CHECK_NEAR(MapDrive(FDriveSample{ 0.f, NaN }, 12.0), 0.0, 1e-12);
+	CHECK_NEAR(MapDrive(FDriveSample{ NaN, 0.5f }, 12.0), 0.0, 1e-12);
+	CHECK_NEAR(MapDrive(FDriveSample{ 0.f, 0.5f }, HUGE_VAL), 0.0, 1e-12);
+	CHECK_NEAR(MapDrive(FDriveSample{ 0.f, 0.5f }, std::nan("")), 0.0, 1e-12);
+	CHECK(std::isfinite(MapDrive(FDriveSample{ 1e30f, 1e30f }, 1e300)));
+}
+
+// ---------------------------------------------------------------- mic mute / drive composition
+
+TEST(ComposeDrive_MicOnlyCountsWhenActive)
+{
+	const FDriveSample Loud{ 0.f, 0.2f };
+	CHECK(ComposeDrive(true, Loud, 12.0, false, 0.0) > 0.5);
+	CHECK_NEAR(ComposeDrive(false, Loud, 12.0, false, 0.0), 0.0, 1e-12); // muted / no mic: loud noise is ignored
+}
+
+TEST(ComposeDrive_SpaceStillWorksWhileTheMicIsMuted)
+{
+	const FDriveSample Loud{ 0.f, 0.9f };
+	const double Phase = 3.14159265358979 / 2.0; // SynthDrive peak = 1.0
+	CHECK_NEAR(ComposeDrive(false, Loud, 200.0, true, Phase), SynthDrive(Phase), 1e-12);
+}
+
+TEST(ComposeDrive_MicAndSpaceAddUpAndAreClamped)
+{
+	const FDriveSample Loud{ 0.f, 0.9f };
+	CHECK_NEAR(ComposeDrive(true, Loud, 200.0, true, 3.14159265358979 / 2.0), 1.0, 1e-12);
+	CHECK(ComposeDrive(true, FDriveSample{ -0.5f, 0.01f }, 200.0, true, -3.14159265358979 / 2.0) >= -1.0);
+}
+
+TEST(ComposeDrive_NothingActiveIsSilence)
+{
+	CHECK_NEAR(ComposeDrive(false, FDriveSample{ 1.f, 1.f }, 12.0, false, 1.0), 0.0, 1e-12);
+	CHECK_NEAR(ComposeDrive(true, FDriveSample{ std::nanf(""), 0.5f }, 12.0, false, 0.0), 0.0, 1e-12);
 }

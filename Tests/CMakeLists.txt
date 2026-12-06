@@ -25,7 +25,7 @@ add_executable(racket_tests
   main.cpp
   test_sim.cpp
   test_audio.cpp
-  ${RACKET_SRC}/PachinkoSim.cpp)
+  ${RACKET_SRC}/RacketSim.cpp)
 
 # shim/ provides CoreMinimal.h etc. in place of Unreal Engine.
 target_include_directories(racket_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shim ${RACKET_SRC})
