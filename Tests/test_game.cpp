@@ -86,7 +86,8 @@ TEST(Config_ClampsOutOfRangeNumbersAndWarns)
 {
 	FRacketSettings S;
 	std::string W;
-	CHECK(Parse(R"({"physics":{"gravity":99999,"ballRadius":1}, "gameplay":{"maxBalls":100000}})", S, &W));
+	const bool bParsed1 = Parse(R"({"physics":{"gravity":99999,"ballRadius":1}, "gameplay":{"maxBalls":100000}})", S, &W);
+	CHECK(bParsed1);
 	CHECK_NEAR(S.Gravity, 5000.0, 1e-12);
 	CHECK_NEAR(S.BallRadius, 8.0, 1e-12);
 	CHECK_EQ(S.MaxBalls, 500);
@@ -98,8 +99,9 @@ TEST(Config_WrongTypesAndBadValuesKeepDefaultsAndWarn)
 {
 	FRacketSettings S, D;
 	std::string W;
-	CHECK(Parse(R"({"physics":{"gravity":"heavy"}, "flippers":{"enabled":"yes"}, "colors":{"ball":"red"},
-		"gameplay":{"mode":"zen","cupScores":[1,"x"]}, "audio": 5, "mystery": 1})", S, &W));
+	const bool bParsed2 = Parse(R"({"physics":{"gravity":"heavy"}, "flippers":{"enabled":"yes"}, "colors":{"ball":"red"},
+		"gameplay":{"mode":"zen","cupScores":[1,"x"]}, "audio": 5, "mystery": 1})", S, &W);
+	CHECK(bParsed2);
 	CHECK_NEAR(S.Gravity, D.Gravity, 1e-12);
 	CHECK(S.FlippersEnabled);
 	CHECK_EQ(S.Ball.R, D.Ball.R);
@@ -114,19 +116,22 @@ TEST(Config_BallLimitsStayConsistent)
 {
 	FRacketSettings S;
 	std::string W;
-	CHECK(Parse(R"({"gameplay":{"minBalls":30,"maxBalls":10,"startingBalls":99}})", S, &W));
+	const bool bParsed3 = Parse(R"({"gameplay":{"minBalls":30,"maxBalls":10,"startingBalls":99}})", S, &W);
+	CHECK(bParsed3);
 	CHECK(S.MinBalls <= S.MaxBalls);
 	CHECK(S.StartingBalls >= S.MinBalls && S.StartingBalls <= S.MaxBalls);
 
 	FRacketSettings T;
-	CHECK(Parse(R"({"gameplay":{"maxBalls":5}})", T));
+	const bool bParsed4 = Parse(R"({"gameplay":{"maxBalls":5}})", T);
+	CHECK(bParsed4);
 	CHECK_EQ(T.StartingBalls, 5); // the default 8 is pulled down to the cap
 }
 
 TEST(Config_FlipperLengthsAreSortedIfSwapped)
 {
 	FRacketSettings S;
-	CHECK(Parse(R"({"flippers":{"minLength":60,"maxLength":30}})", S));
+	const bool bParsed5 = Parse(R"({"flippers":{"minLength":60,"maxLength":30}})", S);
+	CHECK(bParsed5);
 	CHECK(S.FlipperMinLength <= S.FlipperMaxLength);
 }
 
@@ -174,7 +179,8 @@ TEST(Config_ColorParsing)
 {
 	FRacketSettings S;
 	std::string W;
-	CHECK(Parse(R"({"colors":{"pin":"#0a0B0c","cup":"#12345","flipper":"#GGGGGG","text":123}})", S, &W));
+	const bool bParsed6 = Parse(R"({"colors":{"pin":"#0a0B0c","cup":"#12345","flipper":"#GGGGGG","text":123}})", S, &W);
+	CHECK(bParsed6);
 	CHECK_EQ(S.Pin.R, 0x0A); CHECK_EQ(S.Pin.G, 0x0B); CHECK_EQ(S.Pin.B, 0x0C);
 	FRacketSettings D;
 	CHECK_EQ(S.Cup.R, D.Cup.R); CHECK_EQ(S.Flipper.R, D.Flipper.R); CHECK_EQ(S.Text.R, D.Text.R);
@@ -341,11 +347,12 @@ TEST(Security_ScoreFileWithGarbageIsHandled)
 	CHECK(!T.FromJson("not json"));
 	CHECK(!T.FromJson("{}"));
 	CHECK(!T.FromJson("{\"scores\": 5}"));
-	CHECK(T.FromJson(R"({"scores":[{"score":-5},{"score":"x"},{"initials":"A"},7,{"score":50,"initials":"<script>","mode":"evil","time":"a\"b"}]})"));
+	const std::string Messy = R"({"scores":[{"score":-5},{"score":"x"},{"initials":"A"},7,{"score":50,"initials":"<script>","mode":"evil","time":"a\"b"}]})";
+	CHECK(T.FromJson(Messy));
 	CHECK_EQ(static_cast<int>(T.Entries.size()), 1); // only the usable entry survived
 	CHECK(T.Entries[0].Initials == "SCR");           // sanitised
 	CHECK(T.Entries[0].Mode == "infinite");          // unknown mode normalised
-	CHECK(T.Entries[0].Stamp.find('"') == std::string::npos);
+	CHECK(T.Entries[0].Stamp.find(static_cast<char>(34)) == std::string::npos); // no quote character survived
 }
 
 TEST(Scores_ShrinkingTheMaximumTrimsTheTable)
