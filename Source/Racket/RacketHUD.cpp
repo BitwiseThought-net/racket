@@ -6,7 +6,7 @@
 #include "CanvasItem.h"
 #include "RenderResource.h"
 
-using namespace PachinkoConfig;
+using namespace RacketConfig;
 
 void ARacketHUD::FillRect(const FVector2D& Pos, const FVector2D& Size, const FLinearColor& Color)
 {
@@ -30,7 +30,7 @@ void ARacketHUD::DrawHUD()
 	{
 		return;
 	}
-	const FPachinkoSim& Sim = GM->GetSim();
+	const FRacketSim& Sim = GM->GetSim();
 
 	// Fit the field into the window, centred, with a small margin.
 	const double ScreenW = Canvas->SizeX;
@@ -53,13 +53,13 @@ void ARacketHUD::DrawHUD()
 	Canvas->K2_DrawLine(S(FVector2D(0, FieldH)), S(FVector2D(FieldW, FieldH)), FrameT, Frame);
 
 	// Cups (semicircular bowls) with score labels
-	for (const FPachinkoCup& C : Sim.Cups)
+	for (const FRacketCup& C : Sim.Cups)
 	{
 		const FLinearColor Base(0.95f, 0.62f, 0.2f, 1.f);
 		const FLinearColor Col = FMath::Lerp(Base, FLinearColor::White, static_cast<float>(C.Flash));
 		const float T = static_cast<float>(C.Wall * Scale);
 		FVector2D Prev = C.ArcPoint(0);
-		for (int32 i = 1; i <= FPachinkoCup::ArcSegments; ++i)
+		for (int32 i = 1; i <= FRacketCup::ArcSegments; ++i)
 		{
 			const FVector2D Next = C.ArcPoint(i);
 			Canvas->K2_DrawLine(S(Prev), S(Next), T, Col);
@@ -75,7 +75,7 @@ void ARacketHUD::DrawHUD()
 	}
 
 	// Pins
-	for (const FPachinkoPin& P : Sim.Pins)
+	for (const FRacketPin& P : Sim.Pins)
 	{
 		const FLinearColor Col = FMath::Lerp(FLinearColor(0.55f, 0.62f, 0.75f, 1.f), FLinearColor(1.f, 0.95f, 0.4f, 1.f), static_cast<float>(P.Flash));
 		const float R = static_cast<float>(P.Radius * Scale);
@@ -101,7 +101,7 @@ void ARacketHUD::DrawHUD()
 	}
 
 	// Balls
-	for (const FPachinkoBall& B : Sim.Balls)
+	for (const FRacketBall& B : Sim.Balls)
 	{
 		const float R = static_cast<float>(B.Radius * Scale);
 		// A caught ball fades out over its last third before it vanishes.

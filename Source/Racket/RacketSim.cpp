@@ -1,10 +1,10 @@
-#include "PachinkoSim.h"
+#include "RacketSim.h"
 #include <cmath>
 
-using namespace PachinkoConfig;
+using namespace RacketConfig;
 
 // Circle (ball) vs. thick, optionally moving line segment. Returns true on contact.
-static bool CollideSegment(FPachinkoBall& B, const FVector2D& A, const FVector2D& C,
+static bool CollideSegment(FRacketBall& B, const FVector2D& A, const FVector2D& C,
 	double HalfThick, double Restitution, const FVector2D& VA, const FVector2D& VC)
 {
 	const FVector2D AC = C - A;
@@ -60,7 +60,7 @@ static double RectGap(double AX0, double AY0, double AX1, double AY1, double BX0
 }
 
 // The cup's outer footprint (walls included) as a rectangle.
-static void CupRect(const FPachinkoCup& C, double& X0, double& Y0, double& X1, double& Y1)
+static void CupRect(const FRacketCup& C, double& X0, double& Y0, double& X1, double& Y1)
 {
 	X0 = C.Left() - C.Wall * 0.5;
 	X1 = C.Right() + C.Wall * 0.5;
@@ -68,7 +68,7 @@ static void CupRect(const FPachinkoCup& C, double& X0, double& Y0, double& X1, d
 	Y1 = C.Bottom() + C.Wall * 0.5;
 }
 
-FPachinkoSim::FPachinkoSim()
+FRacketSim::FRacketSim()
 {
 	MemY.Init(0.0, MembraneNodes);
 	MemV.Init(0.0, MembraneNodes);
@@ -87,7 +87,7 @@ FPachinkoSim::FPachinkoSim()
 	Rng.Initialize(1);
 }
 
-void FPachinkoSim::Generate(int32 Seed)
+void FRacketSim::Generate(int32 Seed)
 {
 	Rng.Initialize(Seed);
 	Balls.Reset();
@@ -101,7 +101,7 @@ void FPachinkoSim::Generate(int32 Seed)
 	static const int32 Scores[] = { 100, 75, 50, 25, 15, 10 };
 	for (int32 k = 0; k < 6; ++k)
 	{
-		FPachinkoCup C;
+		FRacketCup C;
 		C.Width = Widths[k];
 		C.Score = Scores[k];
 		C.Wall = 6.0;
@@ -118,7 +118,7 @@ void FPachinkoSim::Generate(int32 Seed)
 			double AX0, AY0, AX1, AY1;
 			CupRect(C, AX0, AY0, AX1, AY1);
 			bool bOk = true;
-			for (const FPachinkoCup& O : Cups)
+			for (const FRacketCup& O : Cups)
 			{
 				double BX0, BY0, BX1, BY1;
 				CupRect(O, BX0, BY0, BX1, BY1);
@@ -139,7 +139,12 @@ void FPachinkoSim::Generate(int32 Seed)
 	// --- Pins: dart-throwing, denser near the top, sparser near the cups ---
 	// Every pin keeps at least MinGap (surface to surface) from the walls, cups and other pins.
 	const double PinTop = 130.0;
-	const double PinBottom = MembraneY - MembraneMaxDisp * 1.2 - 3.0 - MinGap - PinRadius; // clear of the diaphragm
+	// Pins live only ABOVE the cups: the lowest pin is a full MinGap above the highest cup's rim.
+	double PinBottom = MembraneY - MembraneMaxDisp * 1.2 - 3.0 - MinGap - PinRadius; // clear of the diaphragm
+	for (const FRacketCup& C : Cups)
+	{
+		PinBottom = FMath::Min(PinBottom, C.TopY - C.Wall * 0.5 - MinGap - PinRadius);
+	}
 	const double PinSide = MinGap + PinRadius;
 	for (int32 Attempt = 0; Attempt < 8000 && Pins.Num() < 150; ++Attempt)
 	{
@@ -148,7 +153,7 @@ void FPachinkoSim::Generate(int32 Seed)
 		const double Spacing = FMath::Max(FMath::Lerp(54.0, 100.0, T), 2.0 * PinRadius + MinGap);
 
 		bool bOk = true;
-		for (const FPachinkoCup& C : Cups)
+		for (const FRacketCup& C : Cups)
 		{
 			double X0, Y0, X1, Y1;
 			CupRect(C, X0, Y0, X1, Y1);
@@ -160,7 +165,7 @@ void FPachinkoSim::Generate(int32 Seed)
 		}
 		if (bOk)
 		{
-			for (const FPachinkoPin& O : Pins)
+			for (const FRacketPin& O : Pins)
 			{
 				if (FVector2D::DistSquared(P, O.Pos) < Spacing * Spacing)
 				{
@@ -171,7 +176,7 @@ void FPachinkoSim::Generate(int32 Seed)
 		}
 		if (bOk)
 		{
-			FPachinkoPin Pin;
+			FRacketPin Pin;
 			Pin.Pos = P;
 			Pins.Add(Pin);
 		}
@@ -187,12 +192,12 @@ void FPachinkoSim::Generate(int32 Seed)
 	SpawnBallAtTop();
 }
 
-void FPachinkoSim::SpawnBallAtTop()
+void FRacketSim::SpawnBallAtTop()
 {
 	SpawnBall(FVector2D(Rand(70.0, FieldW - 70.0), 26.0), FVector2D(Rand(-60.0, 60.0), 0.0));
 }
 
-void FPachinkoSim::SpawnBall(const FVector2D& Pos, const FVector2D& Vel)
+void FRacketSim::SpawnBall(const FVector2D& Pos, const FVector2D& Vel)
 {
 	// Reject garbage rather than letting NaN/Inf into the simulation.
 	if (!std::isfinite(Pos.X) || !std::isfinite(Pos.Y))
@@ -207,17 +212,17 @@ void FPachinkoSim::SpawnBall(const FVector2D& Pos, const FVector2D& Vel)
 	{
 		Balls.RemoveAt(0);
 	}
-	FPachinkoBall B;
+	FRacketBall B;
 	B.Pos = FVector2D(FMath::Clamp(Pos.X, BallRadius, FieldW - BallRadius), FMath::Max(Pos.Y, BallRadius));
 	B.Vel = SafeVel;
 	Balls.Add(B);
 }
 
-void FPachinkoSim::Step(double Dt, double Drive)
+void FRacketSim::Step(double Dt, double Drive)
 {
 	Time += Dt;
 	StepMembrane(Dt, std::isfinite(Drive) ? Drive : 0.0);
-	for (FPachinkoBall& B : Balls)
+	for (FRacketBall& B : Balls)
 	{
 		StepBall(B, Dt);
 	}
@@ -242,8 +247,8 @@ void FPachinkoSim::Step(double Dt, double Drive)
 		SpawnBallAtTop();
 	}
 
-	for (FPachinkoPin& P : Pins) { P.Flash = FMath::Max(0.0, P.Flash - Dt * 3.0); }
-	for (FPachinkoCup& C : Cups) { C.Flash = FMath::Max(0.0, C.Flash - Dt * 1.5); }
+	for (FRacketPin& P : Pins) { P.Flash = FMath::Max(0.0, P.Flash - Dt * 3.0); }
+	for (FRacketCup& C : Cups) { C.Flash = FMath::Max(0.0, C.Flash - Dt * 1.5); }
 	for (int32 i = Popups.Num() - 1; i >= 0; --i)
 	{
 		Popups[i].Age += Dt;
@@ -254,7 +259,7 @@ void FPachinkoSim::Step(double Dt, double Drive)
 	}
 }
 
-void FPachinkoSim::StepMembrane(double Dt, double Drive)
+void FRacketSim::StepMembrane(double Dt, double Drive)
 {
 	DriveHist[HistHead] = FMath::Clamp(Drive, -1.0, 1.0);
 	HistHead = (HistHead + 1) % HistLen;
@@ -278,7 +283,7 @@ void FPachinkoSim::StepMembrane(double Dt, double Drive)
 	}
 }
 
-void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
+void FRacketSim::StepBall(FRacketBall& B, double Dt)
 {
 	// Safety net: a non-finite state would later be cast to an array index (undefined behaviour).
 	// Inputs are sanitised, so this should be unreachable; if it ever isn't, put the ball back at the top.
@@ -317,7 +322,7 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 	}
 
 	// Pins
-	for (FPachinkoPin& P : Pins)
+	for (FRacketPin& P : Pins)
 	{
 		const FVector2D D = B.Pos - P.Pos;
 		const double R = B.Radius + P.Radius;
@@ -339,7 +344,7 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 	}
 
 	// Cups: a semicircular bowl, collided as a polyline of thick segments (rounded ends give rounded rims).
-	for (const FPachinkoCup& C : Cups)
+	for (const FRacketCup& C : Cups)
 	{
 		if (B.Pos.X < C.Left() - 40.0 || B.Pos.X > C.Right() + 40.0 ||
 			B.Pos.Y < C.TopY - 40.0 || B.Pos.Y > C.Bottom() + 40.0)
@@ -349,7 +354,7 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 		const double HT = C.Wall * 0.5;
 		const FVector2D Zero = FVector2D::ZeroVector;
 		FVector2D Prev = C.ArcPoint(0);
-		for (int32 i = 1; i <= FPachinkoCup::ArcSegments; ++i)
+		for (int32 i = 1; i <= FRacketCup::ArcSegments; ++i)
 		{
 			const FVector2D Next = C.ArcPoint(i);
 			CollideSegment(B, Prev, Next, HT, CupRestitution, Zero, Zero);
@@ -396,19 +401,36 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 		}
 	}
 
-	// Cup scoring: ball centre sinks below the rim between the walls. Each ball scores at most once.
-	if (!B.bScored)
+	// Cups: a ball inside a bowl (centre within the inner surface and sunk below the rim line) is slowed, and
+	// scores only after it has SETTLED there (CupSettleTime at low speed). Leaving the bowl resets the timer.
+	int32 InCup = INDEX_NONE;
+	for (int32 ci = 0; ci < Cups.Num(); ++ci)
 	{
-		for (int32 ci = 0; ci < Cups.Num(); ++ci)
+		const FRacketCup& C = Cups[ci];
+		const double InnerR = C.Radius() - C.Wall * 0.5;
+		if (B.Pos.Y > C.TopY + 6.0 &&
+			FVector2D::DistSquared(B.Pos, FVector2D(C.CenterX, C.TopY)) < InnerR * InnerR)
 		{
-			FPachinkoCup& C = Cups[ci];
-			// Centre inside the bowl's inner surface and sunk below the rim line.
-			const double InnerR = C.Radius() - C.Wall * 0.5;
-			const bool bInside =
-				B.Pos.Y > C.TopY + 6.0 &&
-				FVector2D::DistSquared(B.Pos, FVector2D(C.CenterX, C.TopY)) < InnerR * InnerR;
-			if (bInside)
+			InCup = ci;
+			break;
+		}
+	}
+	if (InCup != INDEX_NONE)
+	{
+		B.Vel *= FMath::Max(0.0, 1.0 - CupDamping * Dt);
+		if (!B.bScored)
+		{
+			if (B.Vel.SizeSquared() < CupSettleSpeed * CupSettleSpeed)
 			{
+				B.SettleTimer += Dt;
+			}
+			else
+			{
+				B.SettleTimer = 0.0;
+			}
+			if (B.SettleTimer >= CupSettleTime)
+			{
+				FRacketCup& C = Cups[InCup];
 				Score += C.Score;
 				C.Flash = 1.0;
 				FScorePopup Pop;
@@ -418,9 +440,12 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 				B.bScored = true;
 				B.ScoredAge = 0.0;
 				B.StillTime = 0.0;
-				break;
 			}
 		}
+	}
+	else
+	{
+		B.SettleTimer = 0.0;
 	}
 
 	// Stuck handling: a ball that stops anywhere except on the diaphragm gets popped loose.
@@ -440,14 +465,14 @@ void FPachinkoSim::StepBall(FPachinkoBall& B, double Dt)
 	}
 }
 
-void FPachinkoSim::CollideBalls()
+void FRacketSim::CollideBalls()
 {
 	for (int32 i = 0; i < Balls.Num(); ++i)
 	{
 		for (int32 j = i + 1; j < Balls.Num(); ++j)
 		{
-			FPachinkoBall& A = Balls[i];
-			FPachinkoBall& B = Balls[j];
+			FRacketBall& A = Balls[i];
+			FRacketBall& B = Balls[j];
 			if (A.bScored || B.bScored)
 			{
 				continue; // caught balls are inert: nothing can pass the diaphragm's push on to them

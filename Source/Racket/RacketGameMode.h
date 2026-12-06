@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
-#include "PachinkoSim.h"
+#include "RacketSim.h"
 #include "MicInput.h"
 #include "RacketGameMode.generated.h"
 
@@ -22,7 +22,7 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 
-	const FPachinkoSim& GetSim() const { return Sim; }
+	const FRacketSim& GetSim() const { return Sim; }
 	const FMicInput& GetMic() const { return Mic; }
 
 	bool IsMicRunning() const { return Mic.IsRunning(); }
@@ -49,7 +49,7 @@ private:
 	void SaveSettings() const;
 	double NextDrive(double Dt);
 
-	FPachinkoSim Sim;
+	FRacketSim Sim;
 	FMicInput Mic;
 	FString MicStatus;
 

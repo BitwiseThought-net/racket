@@ -1,7 +1,7 @@
 // Tests for the audio -> diaphragm-drive logic (DriveAudio.h).
 #include "TestFramework.h"
 #include "DriveAudio.h"
-#include "PachinkoSim.h"
+#include "RacketSim.h"
 
 using namespace RacketAudio;
 
@@ -165,7 +165,7 @@ TEST(SynthDrive_StaysWithinItsDocumentedRange)
 
 TEST(Constants_AudioDriveRateMatchesPhysicsStepRate)
 {
-	CHECK_EQ(DriveRate, static_cast<int32>(PachinkoConfig::StepRate));
+	CHECK_EQ(DriveRate, static_cast<int32>(RacketConfig::StepRate));
 }
 
 // ---------------------------------------------------------------- hostile / malformed input

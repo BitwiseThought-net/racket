@@ -7,7 +7,7 @@
 #include <cmath>
 
 // ---- Tunables ---------------------------------------------------------------
-namespace PachinkoConfig
+namespace RacketConfig
 {
 	constexpr double FieldW = 800.0;
 	constexpr double FieldH = 1100.0;
@@ -39,33 +39,41 @@ namespace PachinkoConfig
 	// always leaves it room to pass and can never form a slot it could wedge into.
 	constexpr double MinGap = 2.0 * BallRadius + 10.0;
 
+	// A ball only scores once it has SETTLED in a cup: continuously inside the bowl, moving slower than
+	// CupSettleSpeed, for CupSettleTime. One that rolls or bounces back out scores nothing and stays in play.
+	// Inside a bowl a ball is also slowed by CupDamping (per second) so it comes to rest instead of swinging forever.
+	constexpr double CupSettleTime = 0.4;
+	constexpr double CupSettleSpeed = 80.0;
+	constexpr double CupDamping = 3.0;
+
 	constexpr int32 MaxBalls = 10;
 	constexpr double CaughtLifetime = 1.0;   // seconds a scored ball stays in its cup before vanishing
 }
 
-struct FPachinkoBall
+struct FRacketBall
 {
 	FVector2D Pos = FVector2D::ZeroVector;
 	FVector2D Vel = FVector2D::ZeroVector;
-	double Radius = PachinkoConfig::BallRadius;
+	double Radius = RacketConfig::BallRadius;
 	double StillTime = 0.0;
 	bool bOnMembrane = false;
+	double SettleTimer = 0.0; // how long the ball has been resting inside a cup (resets if it leaves)
 	// A ball that has scored is "caught": it is inert to the diaphragm (and so to the sound) and to other
 	// balls, and it disappears CaughtLifetime seconds later, when a fresh ball is dropped in.
 	bool bScored = false;
 	double ScoredAge = 0.0;
 };
 
-struct FPachinkoPin
+struct FRacketPin
 {
 	FVector2D Pos = FVector2D::ZeroVector;
-	double Radius = PachinkoConfig::PinRadius;
+	double Radius = RacketConfig::PinRadius;
 	double Flash = 0.0;
 };
 
 // A scoring cup: an upward-opening semicircular bowl. The rim is the horizontal line y = TopY from Left() to
 // Right(); the bowl hangs below it with a centre-line radius of Width / 2, so it is Width / 2 deep.
-struct FPachinkoCup
+struct FRacketCup
 {
 	static constexpr int32 ArcSegments = 20; // the arc is a polyline of this many thick segments
 
@@ -97,10 +105,10 @@ struct FScorePopup
 	double Age = 0.0;
 };
 
-class FPachinkoSim
+class FRacketSim
 {
 public:
-	FPachinkoSim();
+	FRacketSim();
 
 	// Builds a fresh random layout (pins + cups), clears balls and score, drops one ball.
 	void Generate(int32 Seed);
@@ -112,9 +120,9 @@ public:
 	void Step(double Dt, double Drive);
 
 	// --- State (read by the renderer) ---
-	TArray<FPachinkoBall> Balls;
-	TArray<FPachinkoPin> Pins;
-	TArray<FPachinkoCup> Cups;
+	TArray<FRacketBall> Balls;
+	TArray<FRacketPin> Pins;
+	TArray<FRacketCup> Cups;
 	TArray<FScorePopup> Popups;
 	TArray<double> MemY;   // membrane node displacement, up is positive
 	TArray<double> MemV;   // membrane node velocity, up is positive
@@ -123,7 +131,7 @@ public:
 
 private:
 	void StepMembrane(double Dt, double Drive);
-	void StepBall(FPachinkoBall& B, double Dt);
+	void StepBall(FRacketBall& B, double Dt);
 	void CollideBalls();
 	double Rand(double A, double B) { return A + (B - A) * Rng.FRand(); }
 

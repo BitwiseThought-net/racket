@@ -11,10 +11,10 @@
 
 namespace
 {
-	constexpr double StepDt = 1.0 / PachinkoConfig::StepRate;
+	constexpr double StepDt = 1.0 / RacketConfig::StepRate;
 
 	// One audio drive sample is consumed per physics step, so the rates must match.
-	static_assert(RacketAudio::DriveRate == static_cast<int32>(PachinkoConfig::StepRate),
+	static_assert(RacketAudio::DriveRate == static_cast<int32>(RacketConfig::StepRate),
 		"Audio drive rate must equal the physics step rate");
 }
 
@@ -216,8 +216,8 @@ void ARacketGameMode::HandleInput(float DeltaSeconds)
 		if (PC->GetMousePosition(MX, MY) && ViewScale > 0.0)
 		{
 			const FVector2D Field = (FVector2D(MX, MY) - ViewOffset) / ViewScale;
-			if (Field.X >= 0.0 && Field.X <= PachinkoConfig::FieldW &&
-				Field.Y >= 0.0 && Field.Y <= PachinkoConfig::FieldH)
+			if (Field.X >= 0.0 && Field.X <= RacketConfig::FieldW &&
+				Field.Y >= 0.0 && Field.Y <= RacketConfig::FieldH)
 			{
 				Sim.SpawnBall(Field, FVector2D::ZeroVector);
 			}

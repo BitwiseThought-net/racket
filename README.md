@@ -144,7 +144,7 @@ When the game starts, the side panel shows **Mic: ON (48000 Hz)** if the microph
 **Mic: unavailable** if not. Speak, clap or whistle near the microphone and watch the cyan diaphragm flex.
 
 Sound only moves a ball that is in direct contact with the diaphragm. A ball resting on a silent diaphragm waits for
-you to make noise. A ball that lands in a cup scores, is then untouchable (the diaphragm and other balls can't affect
+you to make noise. A ball only scores once it has *settled* in a cup (it must stay inside the bowl, nearly at rest, for about 0.4 s; the bowl slows it down so it comes to rest). One that rolls or bounces back out scores nothing and simply stays in play. A settled ball is then untouchable (the diaphragm and other balls can't affect
 it), fades out after about a second (`CaughtLifetime`) and is immediately replaced by a new ball at the top. A ball
 wedged anywhere else (for example beside a cup) is popped loose after about 2.5 seconds.
 
@@ -208,13 +208,14 @@ Settings are compiled in: change them, then re-run the build script.
   silence) is `RacketAudio::NoiseGate` in `Source/Racket/DriveAudio.h`: raise it if room noise moves the diaphragm.
 
 ### 6.2 Physics and feel
-All physics constants are in the `PachinkoConfig` namespace at the top of `Source/Racket/PachinkoSim.h`:
+All physics constants are in the `RacketConfig` namespace at the top of `Source/Racket/RacketSim.h`:
 
 | Constant | Effect |
 |---|---|
 | `Gravity` | How fast the ball falls (default 900) |
 | `BallRadius`, `PinRadius` | Sizes. Keep `BallRadius` below half the narrowest pin gap |
 | `MinGap` | Smallest gap (surface to surface) the layout allows between any two pins, cups, side walls or the diaphragm. It is wider than a ball, so a ball can never get wedged in a slot |
+| `CupSettleTime`, `CupSettleSpeed`, `CupDamping` | How long and how slowly a ball must rest inside a cup before it scores, and how strongly a bowl slows it |
 | `CaughtLifetime` | Seconds a scored ball stays in its cup before it vanishes and a new ball drops |
 | `PinRestitution`, `WallRestitution`, `CupRestitution`, `BallRestitution` | Bounciness (0 = dead, 1 = perfectly elastic) |
 | `MembraneRestitution` | How bouncy the diaphragm is |
@@ -225,9 +226,9 @@ All physics constants are in the `PachinkoConfig` namespace at the top of `Sourc
 | `MaxBalls` | Ball cap |
 
 ### 6.3 Layout and scoring
-In `FPachinkoSim::Generate` (`PachinkoSim.cpp`): `Widths[]` and `Scores[]` define the six cups (a cup's depth is half its width) (narrower = more
+In `FRacketSim::Generate` (`RacketSim.cpp`): `Widths[]` and `Scores[]` define the six cups (a cup's depth is half its width) (narrower = more
 points); the pin count cap, spacing (`Lerp(54, 100, T)`) and vertical range (`PinTop` / `PinBottom`) control pin
-density; the cup position range is the `Rand(...)` call at the top. The unit tests check the layout
+density (pins are generated only ABOVE the highest cup); the cup position range is the `Rand(...)` call at the top. The unit tests check the layout
 invariants (cups inside the field and not overlapping, pin spacing, narrower cups worth more), so a bad edit shows up
 in `./run.sh --tests`.
 
@@ -308,7 +309,7 @@ Source/
   Racket.Target.cs, RacketEditor.Target.cs
   Racket/
     Racket.Build.cs                  module dependencies
-    PachinkoSim.*                    engine-independent 2D physics, layout and scoring
+    RacketSim.*                    engine-independent 2D physics, layout and scoring
     DriveAudio.h                     engine-independent audio -> diaphragm mapping
     MicInput.*                       microphone capture (Unreal)
     RacketGameMode.*                 fixed-step loop, input (Unreal)
@@ -331,7 +332,7 @@ badges/                              generated status badges (committed by CI)
 | Side panel says **Mic: unavailable** | Check the OS microphone permission (Windows) or default input device (Ubuntu) and that no app holds the mic exclusively. Meanwhile hold **Space** to play |
 | Diaphragm moves with no sound | Raise `NoiseGate` in `DriveAudio.h`, or lower sensitivity with **Down** |
 | Diaphragm barely reacts | Raise sensitivity with **Up**; check the OS input volume and the default input device |
-| Ball always hits the ceiling | Lower `MembraneMaxSpeed` in `PachinkoSim.h` |
+| Ball always hits the ceiling | Lower `MembraneMaxSpeed` in `RacketSim.h` |
 | Ball rarely leaves the bottom | Raise `MembraneMaxSpeed` or `MembraneMaxDisp`, or lower `Gravity` |
 | Windows: "running scripts is disabled" | Use `build.bat` / `run.bat` (they bypass the policy for that run), or `powershell -ExecutionPolicy Bypass -File .\build.ps1` |
 | Windows: `Could not find NetFxSDK install dir` / `RulesError` from UnrealBuildTool | The **.NET Framework 4.8 SDK** is missing from Visual Studio. `build.bat` installs it automatically (accept the Windows UAC prompt; it can take several minutes). Just re-run `build.bat` |
@@ -362,7 +363,7 @@ different semantics that would cause an out-of-bounds read. Regression tests for
 UndefinedBehaviorSanitizer:
 ```bash
 g++ -std=c++17 -O1 -g -fsanitize=address,undefined -ITests/shim -ISource/Racket \
-    Tests/main.cpp Tests/test_sim.cpp Tests/test_audio.cpp Source/Racket/PachinkoSim.cpp -o /tmp/racket_asan && /tmp/racket_asan
+    Tests/main.cpp Tests/test_sim.cpp Tests/test_audio.cpp Source/Racket/RacketSim.cpp -o /tmp/racket_asan && /tmp/racket_asan
 ```
 
 **Build scripts.**

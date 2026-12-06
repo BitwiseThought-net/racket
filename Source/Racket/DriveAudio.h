@@ -14,7 +14,7 @@ struct FDriveSample
 
 namespace RacketAudio
 {
-	/** Drive samples per second. Must equal PachinkoConfig::StepRate (one per physics step). */
+	/** Drive samples per second. Must equal RacketConfig::StepRate (one per physics step). */
 	constexpr int32 DriveRate = 480;
 
 	/** RMS at or below this is treated as silence. */
