@@ -269,6 +269,7 @@ Epic distributes Unreal Engine only through the Epic Games Launcher (Epic accoun
     $cfg = Join-Path (Split-Path -Parent $game) 'config.json'
     if (-not (Test-Path $cfg)) { Copy-Item (Join-Path $Root 'config.json') $cfg }
     Write-Step "Built: $game"
+    Write-Host "Settings file: $cfg  (edit THIS copy; a rebuild never overwrites it, and the template in the project root is not read by the game)"
     Build-Screensaver $game
     Write-Host 'Run it with: .\run.ps1'
     Write-Host 'Use it as your screensaver with: .\install-screensaver.bat'

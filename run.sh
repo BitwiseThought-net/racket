@@ -44,6 +44,6 @@ if [ "$SMOKE" -eq 1 ]; then
   exit 0
 fi
 
-[ ${#GAME_ARGS[@]} -gt 0 ] || GAME_ARGS=(-windowed -ResX=900 -ResY=1000)
+[ ${#GAME_ARGS[@]} -gt 0 ] || GAME_ARGS=(-windowed -ResX=1400 -ResY=1000)
 log "Starting Racket"
 exec "$GAME" "${GAME_ARGS[@]}"
