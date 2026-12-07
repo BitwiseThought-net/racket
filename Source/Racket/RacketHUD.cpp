@@ -59,12 +59,17 @@ void ARacketHUD::DrawHUD()
 	const FRacketSim& Sim = GM->GetSim();
 	const FRacketSettings& St = GM->GetSettings();
 
-	// Fit the field into the window, centred, with a small margin.
+	// Layout: [ status panel | playfield | top-score panel ]. The panels never overlap the field; the field is
+	// scaled to whatever room is left between them.
 	const double ScreenW = Canvas->SizeX;
 	const double ScreenH = Canvas->SizeY;
-	const double Scale = FMath::Max(0.05, FMath::Min(ScreenW * 0.97 / FieldW, ScreenH * 0.97 / FieldH));
+	const bool bPanels = St.SidePanel || GM->IsChallenge();
+	const double PanelW = bPanels ? FMath::Clamp(ScreenW * 0.22, 200.0, 340.0) : 0.0;
+	const double AvailW = bPanels ? ScreenW - 2.0 * PanelW - 16.0 : ScreenW * 0.97;
+	const double Scale = FMath::Max(0.05, FMath::Min(ScreenH * 0.97 / FieldH, AvailW / FieldW));
 	const FVector2D Off((ScreenW - FieldW * Scale) * 0.5, (ScreenH - FieldH * Scale) * 0.5);
 	GM->SetViewTransform(Scale, Off);
+	const float U = static_cast<float>(FMath::Clamp(PanelW / 300.0, 0.6, 1.4)); // text scale inside the panels
 
 	auto S = [&](const FVector2D& P) { return Off + P * Scale; };
 	const float TextScale = static_cast<float>(FMath::Clamp(Scale * 1.15, 0.8, 1.6));
@@ -161,87 +166,102 @@ void ARacketHUD::DrawHUD()
 		}
 	}
 
-	// ---- Score line (Challenge: SCORE / GOAL / TIME side by side) and the side panel ----
-	const float X = 24.f;
-	float Y = 24.f;
-	const float Line = 24.f * TextScale;
+	// ---- Left panel: title, score (Challenge: SCORE / GOAL / TIME), mic status, keys ----
 	const bool bScreensaver = GM->IsScreensaver();
+	const float LeftW = static_cast<float>(PanelW) - 14.f;
+	const float X = FMath::Max(8.f, static_cast<float>(Off.X) - static_cast<float>(PanelW));
+	float Y = 24.f;
+	const float Line = 24.f * U;
 
-	if (St.SidePanel)
+	if (bPanels)
 	{
-		Label(TEXT("RACKET"), X, Y, Col(St.Title), TextScale * 1.2f);
-		Label(GM->IsChallenge() ? FString::Printf(TEXT("CHALLENGE  LEVEL %d"), GM->GetChallenge().Level) : FString(TEXT("INFINITE")),
-			X + TextWidth(TEXT("RACKET"), TextScale * 1.2f) + 16.f * TextScale, Y + 4.f * TextScale, Col(St.Text), TextScale * 0.85f);
-		Y += Line * 1.8f;
-	}
+		if (St.SidePanel)
+		{
+			Label(TEXT("RACKET"), X, Y, Col(St.Title), U * 1.2f);
+			Y += Line * 1.4f;
+			Label(GM->IsChallenge() ? FString::Printf(TEXT("CHALLENGE  LEVEL %d"), GM->GetChallenge().Level) : FString(TEXT("INFINITE")),
+				X, Y, Col(St.Text), U * 0.85f);
+			Y += Line * 1.6f;
+		}
 
-	if (St.SidePanel || GM->IsChallenge())
-	{
-		float PX = X;
-		const float BigScale = TextScale * 1.5f;
-		const FString ScoreTxt = FString::Printf(TEXT("SCORE %d"), GM->GetDisplayScore());
-		Label(ScoreTxt, PX, Y, Col(St.Score), BigScale);
-		PX += TextWidth(ScoreTxt, BigScale) + 28.f * TextScale;
-
+		const float BigScale = U * 1.3f;
+		Label(FString::Printf(TEXT("SCORE %d"), GM->GetDisplayScore()), X, Y, Col(St.Score), BigScale);
+		Y += Line * 1.5f;
 		if (GM->IsChallenge())
 		{
 			const FChallengeState& Ch = GM->GetChallenge();
-			const FString GoalTxt = FString::Printf(TEXT("GOAL %d"), Ch.Target);
-			Label(GoalTxt, PX, Y, Col(St.Title), BigScale);
-			PX += TextWidth(GoalTxt, BigScale) + 28.f * TextScale;
-
+			Label(FString::Printf(TEXT("GOAL  %d"), Ch.Target), X, Y, Col(St.Title), BigScale);
+			Y += Line * 1.5f;
 			const bool bHurry = Ch.TimeLeft < 10.0 && !Ch.bFinished;
 			const FLinearColor TimeCol = bHurry ? FLinearColor(1.f, 0.4f, 0.35f, 1.f) : Col(St.Text);
-			Label(FString::Printf(TEXT("TIME %s"), *MinSec(Ch.TimeLeft)), PX, Y, TimeCol, BigScale);
+			Label(FString::Printf(TEXT("TIME  %s"), *MinSec(Ch.TimeLeft)), X, Y, TimeCol, BigScale);
+			Y += Line * 1.5f;
 		}
-		Y += Line * 2.2f;
+		Y += Line * 0.6f;
 	}
 
 	if (St.SidePanel)
 	{
 		if (GM->IsMicMuted())
 		{
-			Label(TEXT("Mic: MUTED"), X, Y, FLinearColor(1.f, 0.8f, 0.35f, 1.f), TextScale);
+			Label(TEXT("Mic: MUTED"), X, Y, FLinearColor(1.f, 0.8f, 0.35f, 1.f), U);
 			Y += Line;
-			Label(TEXT("Hold SPACE for sound  (M: unmute)"), X, Y, FLinearColor(1.f, 0.85f, 0.6f, 1.f), TextScale * 0.9f);
+			Label(TEXT("Hold SPACE for sound"), X, Y, FLinearColor(1.f, 0.85f, 0.6f, 1.f), U * 0.85f);
 		}
 		else if (GM->IsMicRunning())
 		{
-			Label(FString::Printf(TEXT("Mic: ON  (%d Hz)"), GM->GetMic().GetSampleRate()), X, Y, FLinearColor(0.5f, 1.f, 0.6f, 1.f), TextScale);
+			Label(FString::Printf(TEXT("Mic: ON  (%d Hz)"), GM->GetMic().GetSampleRate()), X, Y, FLinearColor(0.5f, 1.f, 0.6f, 1.f), U);
 		}
 		else
 		{
-			Label(TEXT("Mic: unavailable"), X, Y, FLinearColor(1.f, 0.5f, 0.45f, 1.f), TextScale);
+			Label(TEXT("Mic: unavailable"), X, Y, FLinearColor(1.f, 0.5f, 0.45f, 1.f), U);
 			Y += Line;
-			Label(TEXT("Hold SPACE to simulate sound"), X, Y, FLinearColor(1.f, 0.75f, 0.6f, 1.f), TextScale * 0.9f);
+			Label(TEXT("Hold SPACE to simulate sound"), X, Y, FLinearColor(1.f, 0.75f, 0.6f, 1.f), U * 0.85f);
 		}
 		Y += Line * 1.3f;
 
 		if (St.LevelMeter)
 		{
-			const float MeterW = 220.f * TextScale, MeterH = 12.f * TextScale;
+			const float MeterW = LeftW, MeterH = 12.f * U;
 			FillRect(FVector2D(X, Y), FVector2D(MeterW, MeterH), FLinearColor(0.12f, 0.13f, 0.16f, 1.f));
 			const float Level = GM->IsSimulatingSound() ? FMath::Max(GM->GetMeterLevel(), 0.8f) : GM->GetMeterLevel();
 			FillRect(FVector2D(X, Y), FVector2D(MeterW * Level, MeterH), FLinearColor(0.2f + 0.8f * Level, 0.9f - 0.5f * Level, 0.35f, 1.f));
 			Y += Line * 1.1f;
 		}
-		Label(FString::Printf(TEXT("Sensitivity x%.1f      Balls %d"), GM->GetSensitivity(), Sim.Balls.Num()), X, Y,
-			Col(St.Text), TextScale * 0.9f);
+		Label(FString::Printf(TEXT("Sensitivity x%.1f"), GM->GetSensitivity()), X, Y, Col(St.Text), U * 0.9f);
+		Y += Line;
+		Label(FString::Printf(TEXT("Balls %d"), Sim.Balls.Num()), X, Y, Col(St.Text), U * 0.9f);
 		Y += Line * 2.0f;
 
 		if (!bScreensaver && St.KeyHelp)
 		{
 			const FLinearColor Dim = Col(St.Text);
-			const float Small = TextScale * 0.85f;
+			const float Small = U * 0.8f;
 			Label(TEXT("SPACE   simulate sound"), X, Y, Dim, Small); Y += Line;
 			Label(TEXT("M       mute / unmute mic"), X, Y, Dim, Small); Y += Line;
 			Label(TEXT("UP/DOWN sensitivity"), X, Y, Dim, Small); Y += Line;
 			Label(TEXT("+ / -   add / remove ball"), X, Y, Dim, Small); Y += Line;
 			Label(TEXT("CLICK   drop ball"), X, Y, Dim, Small); Y += Line;
-			Label(TEXT("G       switch Infinite / Challenge"), X, Y, Dim, Small); Y += Line;
-			Label(TEXT("T       top scores"), X, Y, Dim, Small); Y += Line;
+			Label(TEXT("G       Infinite / Challenge"), X, Y, Dim, Small); Y += Line;
 			Label(TEXT("R       new game"), X, Y, Dim, Small); Y += Line;
 			Label(TEXT("ESC     quit"), X, Y, Dim, Small);
+		}
+
+		// ---- Right panel: the top-score list (always visible beside the playfield) ----
+		DrawScorePanel(*GM, static_cast<float>(Off.X + FieldW * Scale) + 14.f, 24.f, LeftW, static_cast<float>(ScreenH) - 24.f, U);
+	}
+
+	// What config.json was loaded (or why it was not), shown for the first seconds so a wrong or ignored file is obvious.
+	if (GM->GetConfigNoticeSeconds() > 0.0 && !bScreensaver)
+	{
+		const FString& Note = GM->GetConfigNotice();
+		TArray<FString> Lines;
+		Note.ParseIntoArrayLines(Lines);
+		float NY = static_cast<float>(ScreenH) - 20.f - Lines.Num() * 18.f * U;
+		for (const FString& L : Lines)
+		{
+			Label(L, 12.f, NY, FLinearColor(1.f, 0.85f, 0.5f, 1.f), U * 0.75f);
+			NY += 18.f * U;
 		}
 	}
 
@@ -253,9 +273,42 @@ void ARacketHUD::DrawHUD()
 	}
 
 	// ---- Overlays: initials entry, results, top-score list ----
-	if (GM->GetPhase() != ERacketPhase::Playing || GM->IsShowingScores())
+	if (GM->GetPhase() != ERacketPhase::Playing)
 	{
 		DrawOverlay(*GM, TextScale);
+	}
+}
+
+void ARacketHUD::DrawScorePanel(const ARacketGameMode& GM, float X, float Y, float W, float MaxY, float U)
+{
+	const FRacketSettings& St = GM.GetSettings();
+	const float Line = 22.f * U;
+	Label(TEXT("TOP SCORES"), X, Y, Col(St.Score), U * 1.2f);
+	Y += Line * 1.7f;
+
+	const FTopScores& T = GM.GetTopScores();
+	if (T.Entries.empty())
+	{
+		Label(TEXT("no scores yet"), X, Y, Col(St.Text), U * 0.9f);
+		return;
+	}
+	for (size_t i = 0; i < T.Entries.size(); ++i)
+	{
+		if (Y + Line * 2.f > MaxY)
+		{
+			break; // out of room: the rest still exist in the file
+		}
+		const FScoreEntry& E = T.Entries[i];
+		const bool bMine = static_cast<int32>(i) == GM.GetHighlightRank();
+		const FLinearColor C = bMine ? Col(St.Score) : Col(St.Text);
+		const FString Who = E.Initials.empty() ? FString(TEXT("---")) : FString(UTF8_TO_TCHAR(E.Initials.c_str()));
+		Label(FString::Printf(TEXT("%d. %s"), static_cast<int32>(i) + 1, *Who), X, Y, C, U * 0.95f);
+		const FString Sc = FString::FromInt(E.Score);
+		Label(Sc, X + W - TextWidth(Sc, U * 0.95f), Y, C, U * 0.95f);
+		Y += Line;
+		Label(FString::Printf(TEXT("%s  %s"), E.Mode == "challenge" ? TEXT("challenge") : TEXT("infinite"), *FString(UTF8_TO_TCHAR(E.Stamp.c_str()))),
+			X + 14.f * U, Y, FMath::Lerp(C, FLinearColor(0.f, 0.f, 0.f, 1.f), 0.35f), U * 0.7f);
+		Y += Line * 1.1f;
 	}
 }
 

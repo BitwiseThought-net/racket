@@ -53,7 +53,7 @@ if ($Screensaver) {
     exit $LASTEXITCODE
 }
 
-if (-not $GameArgs -or $GameArgs.Count -eq 0) { $GameArgs = @('-windowed', '-ResX=900', '-ResY=1000') }
+if (-not $GameArgs -or $GameArgs.Count -eq 0) { $GameArgs = @('-windowed', '-ResX=1400', '-ResY=1000') }
 Write-Step 'Starting Racket'
 & $game @GameArgs
 exit $LASTEXITCODE

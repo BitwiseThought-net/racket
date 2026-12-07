@@ -18,5 +18,6 @@ private:
 	void Label(const FString& Text, float X, float Y, const FLinearColor& Color, float Scale);
 	void LabelCentered(const FString& Text, float CenterX, float Y, const FLinearColor& Color, float Scale);
 	float TextWidth(const FString& Text, float Scale);
+	void DrawScorePanel(const class ARacketGameMode& GM, float X, float Y, float W, float MaxY, float U);
 	void DrawOverlay(const class ARacketGameMode& GM, float TextScale);
 };

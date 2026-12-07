@@ -151,6 +151,7 @@ build_game() {
   # Ship the settings file next to the game (never overwrite one the user has already edited).
   [ -f "$(dirname "$game")/config.json" ] || cp "$ROOT/config.json" "$(dirname "$game")/config.json"
   log "Built: $game"
+  log "Settings file: $(dirname "$game")/config.json  (edit THIS copy; a rebuild never overwrites it, and the template in the project root is not read by the game)"
   echo "Run it with: ./run.sh"
 }
 

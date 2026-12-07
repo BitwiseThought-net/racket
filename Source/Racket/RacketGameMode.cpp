@@ -94,8 +94,39 @@ void ARacketGameMode::BeginPlay()
 void ARacketGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	SavePreferences();
+	SaveScoresOnExit();
 	Mic.Stop();
 	Super::EndPlay(EndPlayReason);
+}
+
+// The window was closed (or the game ended some other way) without going through ESC / R / G: still keep the score.
+void ARacketGameMode::SaveScoresOnExit()
+{
+	if (bScreensaver || Phase == ERacketPhase::Results)
+	{
+		return;
+	}
+	if (Phase == ERacketPhase::EnteringInitials)
+	{
+		// Typed so far (possibly nothing) is saved; FinalScore was fixed when the run ended.
+		FScoreEntry E;
+		E.Initials = ToStd(Initials);
+		E.Score = FinalScore;
+		E.Mode = bChallenge ? "challenge" : "infinite";
+		E.Stamp = ToStd(FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M")));
+		Scores.Insert(E);
+		SaveScores();
+		return;
+	}
+	if (Scores.Qualifies(Sim.Score))
+	{
+		FScoreEntry E;
+		E.Score = Sim.Score; // no chance to ask for initials any more: left blank
+		E.Mode = bChallenge ? "challenge" : "infinite";
+		E.Stamp = ToStd(FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M")));
+		Scores.Insert(E);
+		SaveScores();
+	}
 }
 
 void ARacketGameMode::Tick(float DeltaSeconds)
@@ -120,6 +151,7 @@ void ARacketGameMode::Tick(float DeltaSeconds)
 	MeterLevel = FMath::Max(Peak, MeterLevel - DeltaSeconds * 1.5f);
 
 	ToastTimer = FMath::Max(0.0, ToastTimer - DeltaSeconds);
+	ConfigNoticeTimer = FMath::Max(0.0, ConfigNoticeTimer - DeltaSeconds);
 
 	switch (Phase)
 	{
@@ -196,16 +228,19 @@ FString ARacketGameMode::FindConfigPath() const
 void ARacketGameMode::LoadConfig()
 {
 	ConfigPath = FindConfigPath();
+	ConfigNoticeTimer = 12.0;
 	if (ConfigPath.IsEmpty())
 	{
-		UE_LOG(LogTemp, Log, TEXT("Racket: no config.json found, using the built-in defaults."));
+		ConfigNotice = FString::Printf(TEXT("config.json not found: using built-in defaults.\nPut it next to the game (searched from %s)"), FPlatformProcess::BaseDir());
+		UE_LOG(LogTemp, Warning, TEXT("Racket: %s"), *ConfigNotice);
 		return;
 	}
 
 	FString Text;
 	if (!FFileHelper::LoadFileToString(Text, *ConfigPath))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Racket: could not read %s, using the built-in defaults."), *ConfigPath);
+		ConfigNotice = FString::Printf(TEXT("Could not read %s\nUsing built-in defaults."), *ConfigPath);
+		UE_LOG(LogTemp, Warning, TEXT("Racket: %s"), *ConfigNotice);
 		return;
 	}
 
@@ -213,17 +248,21 @@ void ARacketGameMode::LoadConfig()
 	FRacketSettings Loaded = Settings;
 	if (!ParseRacketSettings(ToStd(Text), Loaded, Warnings, Error))
 	{
-		UE_LOG(LogTemp, Error, TEXT("Racket: %s is not valid JSON (%s); using the built-in defaults."), *ConfigPath, *ToFString(Error));
+		ConfigNotice = FString::Printf(TEXT("IGNORED %s\nnot valid JSON: %s\nUsing built-in defaults."), *ConfigPath, *ToFString(Error));
+		UE_LOG(LogTemp, Error, TEXT("Racket: %s"), *ConfigNotice);
 		return;
 	}
 	Settings = Loaded;
-	UE_LOG(LogTemp, Log, TEXT("Racket: loaded settings from %s"), *ConfigPath);
+	ConfigNotice = FString::Printf(TEXT("Loaded settings from %s"), *ConfigPath);
+	UE_LOG(LogTemp, Log, TEXT("Racket: %s (startingBalls=%d, flippers=%s)"), *ConfigNotice, Settings.StartingBalls,
+		Settings.FlippersEnabled ? TEXT("on") : TEXT("off"));
 	if (!Warnings.empty())
 	{
 		TArray<FString> Lines;
 		ToFString(Warnings).ParseIntoArrayLines(Lines);
 		for (const FString& L : Lines)
 		{
+			ConfigNotice += TEXT("\n") + L;
 			UE_LOG(LogTemp, Warning, TEXT("Racket config: %s"), *L);
 		}
 	}
@@ -293,6 +332,10 @@ void ARacketGameMode::LoadScores()
 		{
 			UE_LOG(LogTemp, Warning, TEXT("Racket: %s is not a valid score file; starting an empty table."), *ScoresFilePath());
 		}
+		else
+		{
+			UE_LOG(LogTemp, Log, TEXT("Racket: loaded %d top score(s) from %s"), static_cast<int32>(Scores.Entries.size()), *ScoresFilePath());
+		}
 	}
 }
 
@@ -303,6 +346,10 @@ void ARacketGameMode::SaveScores() const
 	if (!FFileHelper::SaveStringToFile(ToFString(Scores.ToJson()), *Path))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Racket: could not save %s"), *Path);
+	}
+	else
+	{
+		UE_LOG(LogTemp, Log, TEXT("Racket: saved %d top score(s) to %s"), static_cast<int32>(Scores.Entries.size()), *Path);
 	}
 }
 
@@ -318,7 +365,6 @@ void ARacketGameMode::BeginRun()
 	Phase = ERacketPhase::Playing;
 	FinalScore = 0;
 	HighlightRank = -1;
-	bShowScores = false;
 	ToastTimer = 0.0;
 	Accumulator = 0.0;
 }
@@ -510,10 +556,6 @@ void ARacketGameMode::HandleInput(float DeltaSeconds)
 	{
 		EndRun(EAfter::Quit);
 		return;
-	}
-	if (PC->WasInputKeyJustPressed(EKeys::T))
-	{
-		bShowScores = !bShowScores;
 	}
 
 	// + adds a ball (up to maxBalls), - removes one (down to minBalls).

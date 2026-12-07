@@ -50,7 +50,6 @@ public:
 	bool IsChallenge() const { return bChallenge; }
 	const FChallengeState& GetChallenge() const { return Challenge; }
 	ERacketPhase GetPhase() const { return Phase; }
-	bool IsShowingScores() const { return bShowScores || Phase == ERacketPhase::Results; }
 	const FTopScores& GetTopScores() const { return Scores; }
 	int32 GetHighlightRank() const { return HighlightRank; }
 	// The score on the panel (frozen once a run has ended).
@@ -58,6 +57,9 @@ public:
 	const FString& GetInitials() const { return Initials; }
 	float GetInitialsSecondsLeft() const { return static_cast<float>(FMath::Max(0.0, InitialsTimer)); }
 	// A short banner such as "LEVEL 2 CLEARED"; Alpha fades it out.
+	// Which config.json was loaded (or why none was), shown on screen for the first seconds.
+	const FString& GetConfigNotice() const { return ConfigNotice; }
+	double GetConfigNoticeSeconds() const { return ConfigNoticeTimer; }
 	const FString& GetToast() const { return ToastText; }
 	float GetToastAlpha() const { return static_cast<float>(FMath::Clamp(ToastTimer, 0.0, 1.0)); }
 
@@ -116,13 +118,15 @@ private:
 	FTopScores Scores;
 	int32 FinalScore = 0;
 	int32 HighlightRank = -1;
-	bool bShowScores = false;
 	FString Initials;
 	double InitialsTimer = 0.0;
 	double ResultsTimer = 0.0;
 	FString ToastText;
 	double ToastTimer = 0.0;
 	FString ConfigPath;
+	FString ConfigNotice;
+	double ConfigNoticeTimer = 0.0;
+	void SaveScoresOnExit();
 
 	double ViewScale = 1.0;
 	FVector2D ViewOffset = FVector2D::ZeroVector;

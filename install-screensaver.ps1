@@ -60,7 +60,7 @@ Update-Desktop
 Write-Host "Racket is now your screensaver; it starts after $Minutes idle minute(s)."
 Write-Host "  File:      $scr"
 Write-Host '  Settings:  Windows Settings > Personalization > Lock screen > Screen saver settings'
-Write-Host '             (the "Settings..." button there opens Racket in a window, where the sensitivity'
-Write-Host '             and mic mute can be changed; they are saved and used by the screensaver)'
+Write-Host '             (the "Settings..." button there opens config.json in Notepad; save it and the'
+Write-Host '             next screensaver run uses it)'
 Write-Host '  Test now:  .\install-screensaver.bat -Test'
 Write-Host '  Remove:    .\install-screensaver.bat -Uninstall'

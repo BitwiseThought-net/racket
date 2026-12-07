@@ -162,14 +162,13 @@ normal game. Nothing needs installing by hand; the scripts do the setup.
 | Idle time | `install-screensaver.bat -Minutes 10` (default 5) | `./install-screensaver.sh --minutes 10` (default 5) |
 | Try it now | `install-screensaver.bat -Test` or `run.bat -Screensaver` | `./install-screensaver.sh --test` |
 | Remove | `install-screensaver.bat -Uninstall` | `./install-screensaver.sh --uninstall` |
-| Settings | Screen saver settings > **Settings...** opens Racket in a window | `./run.sh` |
+| Settings | Screen saver settings > **Settings...** opens `config.json` in Notepad | `./run.sh` |
 
 **Windows.** `build.bat` also builds `Packaged\Windows\Racket.scr`, a tiny launcher that follows the Windows
 screensaver protocol (`/s` run, `/c` configure, `/p` preview) and starts the game with `-screensaver -fullscreen`.
 The install script registers it for the current user (no administrator rights) and sets the idle time. Keep the
-`Packaged` folder where it is (the screensaver runs from there). *Settings...* opens the normal windowed game: press
-Up/Down for sensitivity and **M** to mute the mic; the choices are saved and used by the screensaver. The Settings
-dialog's little preview box stays blank. Only the primary monitor is used.
+`Packaged` folder where it is (the screensaver runs from there). *Settings...* opens `config.json` (next to
+`Racket.scr`) in Notepad; save it and the next screensaver run uses it. The Settings dialog's little preview box stays blank. Only the primary monitor is used.
 
 **Linux.** There is no single screensaver API on Linux, so the installer sets up a small background script
 (`screensaver/linux/racket-screensaver.sh`, started at every login through an autostart entry). It watches the idle
@@ -192,7 +191,6 @@ In screensaver mode the key help is hidden, and the screensaver never changes yo
 | **-** (also numpad -) | Remove a ball (down to `minBalls`, default 1) |
 | **Left click** | Drop a ball at the cursor |
 | **G** | Switch between **Infinite** and **Challenge** mode (starts a new game; remembered between runs) |
-| **T** | Show / hide the top-score list |
 | **R** | New game: a new random layout, score reset |
 | **Esc** | Quit |
 
@@ -212,8 +210,9 @@ The game starts with 8 balls. In screensaver mode every key, click or mouse move
 When a game ends (Challenge time-up, or you press **R**, **G** or **Esc**) and the score makes the top list (10 entries),
 you are asked to type up to three **initials** (letters/digits, Backspace to correct, Enter to save). If you do not type
 anything within 15 seconds the entry is saved **blank**. Each entry stores the score, the mode and a timestamp. The
-list is shown after a Challenge and with **T**; it is saved in `Saved/Racket/TopScores.json` under the game folder.
-Screensaver games are never recorded.
+list is always shown in the panel to the right of the playfield (and after a Challenge); it is saved in
+`Saved/Racket/TopScores.json` under the game folder. Closing the window mid-game also records a qualifying score (with
+blank initials, since there is no chance to type them). Screensaver games are never recorded.
 
 ### Auto-bump
 With `"autoBump": true` a ball that comes to rest on a silent diaphragm for `autoBumpSeconds` (default 2) gets an
@@ -223,7 +222,8 @@ display never stalls, and off by default in normal play.
 ## 6. Configuring
 
 Almost everything is set in **`config.json`**, next to the game (`Packaged/Linux/config.json`,
-`Packaged\Windows\config.json`; the build copies the default one there and never overwrites yours). Edit it with any
+`Packaged\Windows\config.json`; the build copies the default one there and never overwrites yours). **Edit that copy, not the template in the project root: the game only reads the one next to it.** At start-up the game
+shows, for a few seconds at the bottom-left, which file it loaded (or why it ignored it). Edit it with any
 text editor and restart the game. Every key is optional: leave one out and its default is used. Mistakes (a typo, a
 number out of range) are reported in the game log and the default is used instead; an invalid file falls back to all
 defaults. The file in the project root is the template. To use a different file: `run.sh -- -RacketConfig=/path/to/config.json`.

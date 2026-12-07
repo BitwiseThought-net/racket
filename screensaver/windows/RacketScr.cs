@@ -8,8 +8,8 @@
 //
 // This tiny launcher starts the packaged Racket game accordingly:
 //     /s  ->  Racket -screensaver -fullscreen   (any key / click / mouse movement ends it)
-//     /c  ->  Racket in a normal window         (every setting is available there: Up/Down sensitivity,
-//                                                M to mute the mic; they are saved and used by the screensaver)
+//     /c  ->  opens config.json in Notepad      (the same file the game and the screensaver read; save it and
+//                                                the next run, screensaver included, uses it)
 //     /p  ->  nothing (the preview pane stays blank)
 //
 // Built by build.ps1 with the .NET Framework compiler that ships with every Windows
@@ -118,6 +118,8 @@ internal static class RacketScr
 
         if (mode == "p") { return 0; } // preview pane: nothing to draw
 
+        if (mode == "c") { return OpenSettings(); }
+
         string game = FindGame();
         if (game == null) { return 1; } // not packaged next to us; nothing sensible to show
 
@@ -148,13 +150,26 @@ internal static class RacketScr
             return 0;
         }
 
-        // Configuration: the normal windowed game, where every setting can be changed.
-        gameArgs = "-windowed -ResX=900 -ResY=1000";
-        Process.Start(new ProcessStartInfo(game, gameArgs)
-        {
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(game),
-        });
         return 0;
+    }
+
+    // "Settings...": open config.json (next to this launcher) in Notepad, which every Windows has.
+    private static int OpenSettings()
+    {
+        string here = AppDomain.CurrentDomain.BaseDirectory;
+        string cfg = Path.Combine(here, "config.json");
+        try
+        {
+            if (!File.Exists(cfg))
+            {
+                File.WriteAllText(cfg, "{\r\n  \"_comment\": \"Racket settings. Missing entries use the built-in defaults; see README.md.\"\r\n}\r\n");
+            }
+            Process.Start(new ProcessStartInfo("notepad.exe", "\"" + cfg + "\"") { UseShellExecute = true });
+            return 0;
+        }
+        catch (Exception)
+        {
+            return 1;
+        }
     }
 }

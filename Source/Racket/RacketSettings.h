@@ -130,7 +130,7 @@ struct FRacketSettings
 
 	// display
 	bool Fullscreen = false;
-	int Width = 900;
+	int Width = 1400;
 	int Height = 1000;
 	bool VSync = true;
 	int MaxFps = 0;                     // 0 = unlimited
