@@ -34,7 +34,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
@@ -62,7 +62,7 @@ jobs:
 
       - name: Upload test output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-${{ matrix.name }}
           path: ci-out/
@@ -72,7 +72,7 @@ jobs:
     name: coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
@@ -91,31 +91,56 @@ jobs:
 
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: coverage
           path: ci-out/
           if-no-files-found: warn
 
+  security:
+    name: security checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0            # the secret scan reads the whole history
+          persist-credentials: false
+
+      - name: Scan git history for secrets and personal data
+        shell: pwsh
+        run: ./scripts/scan-secrets.ps1
+
+      - name: Every GitHub Action must be pinned to a full commit SHA
+        run: |
+          bad=$(grep -rnE '^\s*-?\s*uses:\s*[^./ ][^@ ]*@' .github --include='*.yml' --include='*.yaml' \
+                | grep -vE '@[0-9a-f]{40}( |$)' || true)
+          if [ -n "$bad" ]; then
+            echo "These actions are not pinned to a commit SHA (run scripts/pin-actions.bat or .ps1):"
+            echo "$bad"
+            exit 1
+          fi
+
   badges:
     name: update badges
-    needs: [test, coverage]
+    needs: [test, coverage, security]
     # Run even when tests failed, so the badges turn red instead of staying stale-green.
     if: ${{ always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: true # this job pushes the badge commit
 
       - name: Download test logs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: test-*
           path: ci-out
 
       - name: Download coverage
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: coverage
           path: ci-out/coverage
@@ -165,15 +190,16 @@ jobs:
   # runner's environment, and set the repository variable UNREAL_SELF_HOSTED to `true`.
   unreal-package:
     name: package game (self-hosted)
-    # SECURITY: never run on pull_request. A fork's PR could change build.sh/run.sh and would then
-    # execute arbitrary code on this self-hosted machine. Only trusted pushes / manual runs get here.
-    if: ${{ vars.UNREAL_SELF_HOSTED == 'true' && github.event_name != 'pull_request' }}
+    # SECURITY: this repo is public. Never run on pull_request: a fork's PR could change build.sh/run.sh and
+    # execute arbitrary code on this self-hosted machine. Only pushes to main/master (which need write access)
+    # and manual runs by someone with write access get here, and only if the repository variable is set.
+    if: ${{ vars.UNREAL_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))) }}
     runs-on: [self-hosted, linux, unreal]
     continue-on-error: true
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
@@ -184,7 +210,7 @@ jobs:
         run: ./run.sh --smoke
 
       - name: Upload packaged game
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: racket-linux
           path: Packaged/
