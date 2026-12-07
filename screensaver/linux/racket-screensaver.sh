@@ -8,7 +8,8 @@
 #   racket-screensaver.sh [--timeout SECONDS] [--game PATH] [--poll SECONDS] [--max-loops N]
 #
 # Idle time comes from GNOME's Mutter (works on Wayland and X11) or, failing that, xprintidle (X11).
-# (For tests only: RACKET_IDLE_CMD, a shell command that prints the idle time in milliseconds, overrides both.)
+# (For tests only: when RACKET_TEST_MODE=1, RACKET_IDLE_CMD, a shell command that prints the idle time in
+# milliseconds, overrides both. It is ignored otherwise, so a stray environment variable cannot run commands.)
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../scripts/common.sh
@@ -40,7 +41,7 @@ fi
 # Prints the idle time in milliseconds; returns 1 if it cannot be determined.
 idle_ms() {
   local out
-  if [ -n "${RACKET_IDLE_CMD:-}" ]; then
+  if [ "${RACKET_TEST_MODE:-}" = 1 ] && [ -n "${RACKET_IDLE_CMD:-}" ]; then
     out="$(bash -c "$RACKET_IDLE_CMD" 2>/dev/null)" || return 1
   elif out="$(gdbus call --session --dest org.gnome.Mutter.IdleMonitor \
         --object-path /org/gnome/Mutter/IdleMonitor/Core \

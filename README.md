@@ -355,6 +355,7 @@ set `UE_ROOT` in the runner's environment, and set the repository variable `UNRE
 
 ```
 Racket.uproject
+LICENSE                              CC BY-NC-SA 4.0
 config.json                          settings template (copied next to the packaged game)
 screensaver/                         Windows launcher (Racket.scr source) and the Linux idle-trigger script
 build.sh / build.bat / build.ps1     install prerequisites, test, package the game
@@ -411,8 +412,8 @@ the first real build.
 
 **Microphone.** The game listens to your default input device for as long as it is running (the side panel shows
 **Mic: ON**). Audio is reduced in memory to a loudness/waveform value 480 times a second and then discarded. The
-game contains **no networking code and never writes audio, or anything else, to disk**; the source has no socket,
-HTTP, or file-writing calls. Close the game (or revoke the OS microphone permission) to stop listening.
+game contains **no networking code and never writes audio to disk**; the only files it writes are your top-score list
+(`Saved/Racket/TopScores.json`) and remembered preferences (`GameUserSettings.ini`); the source has no socket or HTTP calls. Close the game (or revoke the OS microphone permission) to stop listening.
 
 **Hardening in the code.** Non-finite (NaN/Inf) audio samples are treated as silence, ball spawns with non-finite
 or out-of-range values are rejected or clamped, and a ball whose state ever becomes non-finite is reset. The audio
@@ -424,6 +425,9 @@ UndefinedBehaviorSanitizer:
 g++ -std=c++17 -O1 -g -fsanitize=address,undefined -ITests/shim -ISource/Racket \
     Tests/main.cpp Tests/test_sim.cpp Tests/test_audio.cpp Source/Racket/RacketSim.cpp -o /tmp/racket_asan && /tmp/racket_asan
 ```
+
+**Before publishing a fork or repo.** `scripts\scan-secrets.bat` scans the entire git history for keys, tokens, passwords,
+e-mail addresses and personal paths using only git (nothing to install).
 
 **Build scripts.**
 * `build.sh` runs `apt-get` with `sudo` for a fixed list of packages; `build.ps1` installs a fixed list through
@@ -441,6 +445,18 @@ g++ -std=c++17 -O1 -g -fsanitize=address,undefined -ITests/shim -ISource/Racket 
 default branch. Checkout credentials are not persisted in jobs that do not push. **Never enable the optional
 self-hosted `unreal-package` job on a public repository without understanding the risk**: it is blocked for pull
 requests on purpose, because a fork's PR could otherwise run its own code on your machine. `.github/dependabot.yml`
-keeps the pinned action versions current; for stricter supply-chain safety, pin each `uses:` to a full commit SHA.
+keeps the pinned action versions current; for stricter supply-chain safety, pin each `uses:` to a full commit SHA (run `scripts\pin-actions.bat` on Windows, which needs nothing installed). See also `SECURITY.md`.
 
 **Reporting.** If you find a vulnerability, please report it privately to the maintainer rather than in a public issue.
+
+## 13. License
+
+© 2026 BitwiseThought.net
+
+Racket's source code is licensed under the
+[Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+license (see [`LICENSE`](LICENSE)): you may share and adapt it for non-commercial purposes, with attribution, and
+adaptations must carry the same license.
+
+Packaged builds also contain Unreal Engine, which is governed separately by Epic Games' Unreal Engine EULA.
+That EULA is not affected by this license.

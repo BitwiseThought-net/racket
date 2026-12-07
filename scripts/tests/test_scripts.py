@@ -128,7 +128,7 @@ class LinuxScreensaverDaemon(unittest.TestCase):
             log = os.path.join(d, "args.txt")
             game = write(d, "game.sh", '#!/bin/sh\necho "$@" >> "%s"\nsleep 3\n' % log)
             os.chmod(game, 0o755)
-            env = dict(os.environ, RACKET_IDLE_CMD="echo %d" % idle_ms)
+            env = dict(os.environ, RACKET_TEST_MODE="1", RACKET_IDLE_CMD="echo %d" % idle_ms)
             env.pop("XDG_SESSION_ID", None)
             subprocess.run(["bash", self.DAEMON, "--game", game, "--timeout", str(timeout),
                             "--poll", "1", "--max-loops", "1"], env=env, check=True, timeout=30)
