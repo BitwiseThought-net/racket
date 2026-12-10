@@ -1,6 +1,7 @@
 # Racket
 
 [![build](badges/ci.svg)](.github/workflows/ci.yml)
+[![Secret scan](https://github.com/BitwiseThought-net/racket/actions/workflows/secret-scan.yml/badge.svg)](https://github.com/BitwiseThought-net/racket/actions/workflows/secret-scan.yml)
 [![tests](badges/tests.svg)](.github/workflows/ci.yml)
 [![tests (linux)](badges/tests-linux.svg)](.github/workflows/ci.yml)
 [![tests (windows)](badges/tests-windows.svg)](.github/workflows/ci.yml)
